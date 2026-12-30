@@ -1,4 +1,4 @@
-# CamLink Pro v1.2.1
+# CamLink Pro v1.2.2
 
 Consent-first invite-link sharing: owner একটা link/QR পাঠায়, guest (Android Chrome / iPhone Safari)
 নিজে দেখে Allow করলেই শুধু camera, microphone, location, screen, বেছে দেওয়া file/contact share হয়।
@@ -112,3 +112,7 @@ STUN-only cannot cross some mobile NATs. Free option without card: create a free
 ## v1.2.1 — Easy admin
 
 `/admin` now opens with the site owner's normal login (email from `ADMIN_EMAIL` env, default the owner's Gmail): login/register on the home page with that email, then open `/admin` — no key to copy. `ADMIN_KEY` still works as a fallback under "Admin key দিয়ে ঢুকুন" on the page. Other accounts get 403. Passwords are still hashed and never shown.
+
+## v1.2.2 — Login/admin loading fix
+
+Root cause: owner had registered/logged in with a non-admin email and there was no logout/switch-account button, so `/admin` always failed; login/admin fetches also had no timeout or loading message while the free Render server wakes (~1 min), so it looked stuck; HTML had no cache headers so iPhone could serve a stale page; and the permission checkbox selector was wrong (`#permsBoxBox`) so invite creation sent no permissions. Fixes: Logout/অন্য account + 👑 Admin button and logged-in email shown, admin page names the current account and offers one-tap logout to login with the admin Gmail, 75s fetch timeout with clear Bangla waiting/error messages, buttons disabled while loading, stale token cleared on 401 (owner + admin), `Cache-Control: no-store` on all HTML pages, Bangla auth errors, email lower-cased client-side, permission selector fixed.

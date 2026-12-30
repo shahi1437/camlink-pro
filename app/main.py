@@ -17,7 +17,7 @@ from .models import Owner, LinkSession, SharedFile, SharedContact, LocationPing,
 from .security import hash_password, verify_password, hash_token, new_token, make_jwt, verify_jwt
 from .ratelimit import rate_limit
 
-VERSION = "1.2.1"
+VERSION = "1.2.2"
 BASE_DIR = Path(__file__).resolve().parent.parent
 UPLOAD_DIR = Path(os.environ.get("UPLOAD_DIR", BASE_DIR / "uploads"))
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
@@ -130,7 +130,10 @@ class ContactsIn(BaseModel):
 
 # ---------- pages ----------
 def page(name):
-    return HTMLResponse((Path(__file__).parent / "static" / name).read_text(encoding="utf-8"))
+    # never let iPhone Safari serve a stale old page after an update
+    return HTMLResponse((Path(__file__).parent / "static" / name).read_text(encoding="utf-8"),
+                        headers={"Cache-Control": "no-cache, no-store, must-revalidate",
+                                 "Pragma": "no-cache", "Expires": "0"})
 
 @app.get("/", response_class=HTMLResponse)
 def home(): return page("owner.html")
@@ -157,12 +160,12 @@ def ice_servers():
 # ---------- owner auth ----------
 @app.post("/api/auth/register")
 def register(body: AuthIn, request: Request, db: Session = Depends(get_db)):
-    rate_limit(request, "auth", 20)
+    rate_limit(request, "auth", 60)
     email = body.email.strip().lower()
     if "@" not in email:
-        raise HTTPException(422, "Valid email required")
+        raise HTTPException(422, "সঠিক email দিন / Valid email required")
     if db.query(Owner).filter_by(email=email).first():
-        raise HTTPException(409, "Email already registered, please login")
+        raise HTTPException(409, "এই email দিয়ে আগেই account আছে — Register না, Login বাটনে চাপুন / Email already registered, please login")
     owner = Owner(email=email, password_hash=hash_password(body.password), display_name=body.display_name[:120], last_login_at=now())
     db.add(owner); db.commit(); db.refresh(owner)
     audit(db, "owner_registered", owner_id=owner.id, ip=client_ip(request))
@@ -170,11 +173,11 @@ def register(body: AuthIn, request: Request, db: Session = Depends(get_db)):
 
 @app.post("/api/auth/login")
 def login(body: AuthIn, request: Request, db: Session = Depends(get_db)):
-    rate_limit(request, "auth", 20)
+    rate_limit(request, "auth", 60)
     owner = db.query(Owner).filter_by(email=body.email.strip().lower()).first()
     if not owner or not verify_password(body.password, owner.password_hash):
         audit(db, "login_failed", owner_id=owner.id if owner else None, ip=client_ip(request))
-        raise HTTPException(401, "Wrong email or password")
+        raise HTTPException(401, "Email বা password ভুল। আগে register না করে থাকলে আগে Register করুন / Wrong email or password")
     owner.last_login_at = now(); db.commit()
     audit(db, "owner_login", owner_id=owner.id, ip=client_ip(request))
     return {"token": make_jwt(owner.id), "email": owner.email}
@@ -269,7 +272,7 @@ def audit_list(owner: Owner = Depends(current_owner), db: Session = Depends(get_
 # ---------- admin panel (site owner only: owner login, ADMIN_KEY fallback) ----------
 def require_admin(request: Request, authorization: str = Header(default=""),
                   x_admin_key: str = Header(default=""), db: Session = Depends(get_db)):
-    rate_limit(request, "admin", 20)
+    rate_limit(request, "admin", 60)
     # Easy way: normal owner login. Only the site owner's email counts.
     token = authorization.removeprefix("Bearer ").strip()
     if token:

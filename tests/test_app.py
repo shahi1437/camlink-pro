@@ -141,7 +141,7 @@ def test_v11_pages_have_new_features():
     guest = client.get("/join/abc").text
     for marker in ["switchCamera", "toggleTorch", "recording", "setLang", "chat"]:
         assert marker in guest, marker
-    assert client.get("/health").json()["version"] == "1.2.1"
+    assert client.get("/health").json()["version"] == "1.2.2"
 
 def test_default_expiry_is_10_minutes():
     from datetime import datetime
@@ -290,3 +290,23 @@ def test_admin_easy_owner_login():
     # page: auto-uses owner login token, simple Bangla, key collapsed as fallback
     page = client.get("/admin").text
     assert "camlink_jwt" in page and "details" in page
+
+def test_v122_login_admin_loading_fixes():
+    for path in ["/", "/admin", "/join/abc"]:
+        r = client.get(path)
+        assert "no-store" in r.headers.get("cache-control", ""), path
+    owner = client.get("/").text
+    assert "#permsBoxBox" not in owner and "#permsBox input:checked" in owner
+    assert "logout()" in owner and "camlink_email" in owner and "/admin" in owner
+    assert "AbortController" in owner and "regBtn.disabled" in owner
+    admin = client.get("/admin").text
+    assert "AbortController" in admin and "shahidurrahmanshahi706@gmail.com" in admin
+    assert "removeItem" in admin  # stale/wrong-account token can be cleared
+    # Bangla, actionable auth errors; email case-insensitive
+    r = client.post("/api/auth/register", json={"email": "Case@Test.com", "password": "password123"})
+    assert r.status_code == 200 and r.json()["email"] == "case@test.com"
+    r = client.post("/api/auth/register", json={"email": "CASE@test.com", "password": "password123"})
+    assert r.status_code == 409 and "Login" in r.json()["detail"]
+    r = client.post("/api/auth/login", json={"email": "case@test.com", "password": "wrongpass1"})
+    assert r.status_code == 401 and "password" in r.json()["detail"]
+    assert client.post("/api/auth/login", json={"email": "Case@Test.com", "password": "password123"}).status_code == 200

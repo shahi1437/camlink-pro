@@ -41,12 +41,20 @@ async function loadAdmin(useKey){
   else if(jwt) headers["Authorization"]="Bearer "+jwt;
   else if(key) headers["X-Admin-Key"]=key;
   else { hint.innerHTML='আগে home page-এ <b>নিজের email</b> দিয়ে login/register করো, তারপর এখানে ফিরে আসো।<br><br><a href="/" style="display:block;text-align:center;background:#2563eb;color:#fff;padding:14px;border-radius:10px;font-weight:700;text-decoration:none">🏠 Home page-এ যাও, login করো</a>'; return; }
-  msg.textContent="Loading…";
+  msg.textContent="⏳ Loading… server ঘুম থেকে উঠতে ১ মিনিট পর্যন্ত লাগতে পারে, page বন্ধ কইরো না।";
   try{
-    const r=await fetch("/api/admin/overview",{headers});
+    const ctrl=new AbortController();const timer=setTimeout(()=>ctrl.abort(),75000);
+    let r;try{r=await fetch("/api/admin/overview",{headers,cache:"no-store",signal:ctrl.signal})}
+    catch(e){clearTimeout(timer);msg.textContent=e.name==="AbortError"?"❌ অনেক সময় লাগছে। Page reload করো।":"❌ Internet/server সমস্যা। আবার চেষ্টা করো।";return}
+    clearTimeout(timer);
     const d=await r.json().catch(()=>({}));
     if(r.status===401||r.status===403){
-      hint.innerHTML='তুমি admin account-এ login করা নাই। Home page-এ <b>নিজের email</b> দিয়ে login/register করো, তারপর এখানে ফিরে আসো।<br><br><a href="/" style="display:block;text-align:center;background:#2563eb;color:#fff;padding:14px;border-radius:10px;font-weight:700;text-decoration:none">🏠 Home page-এ যাও, login করো</a>';
+      const cur=localStorage.getItem("camlink_email")||"";
+      if(r.status===401){localStorage.removeItem("camlink_jwt");localStorage.removeItem("camlink_email")}
+      hint.innerHTML=(r.status===403
+        ? 'তুমি এখন <b>'+esc(cur||"অন্য account")+'</b> দিয়ে login করা, এইটা admin না।<br>Admin হইতে <b>shahidurrahmanshahi706@gmail.com</b> দিয়ে login করতে হইবো।'
+        : 'Login করা নাই বা login মেয়াদ শেষ। Home page-এ <b>shahidurrahmanshahi706@gmail.com</b> দিয়ে login/register করো।')
+        +'<br><br><button onclick="localStorage.removeItem(\'camlink_jwt\');localStorage.removeItem(\'camlink_email\');location.href=\'/\'" style="background:#dc2626">🚪 Logout কইরা নিজের Gmail দিয়ে login করো</button>';
       msg.textContent="";
       return;
     }
