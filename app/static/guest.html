@@ -1,0 +1,102 @@
+<!doctype html><html lang="bn"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CamLink Pro — আপনার অনুমতি</title>
+<style>body{font-family:system-ui;margin:0;background:#fff7ed;color:#1c1917}main{max-width:640px;margin:auto;padding:16px}
+.card{background:#fff;border:2px solid #fdba74;border-radius:16px;padding:18px;margin:12px 0}
+button{background:#16a34a;color:#fff;border:0;padding:16px 22px;border-radius:12px;font-size:18px;width:100%;cursor:pointer;margin:8px 0}
+button.red{background:#dc2626;font-size:20px}button.grey{background:#57534e}
+video{width:100%;background:#000;border-radius:12px}.live{background:#dc2626;color:#fff;font-weight:800;padding:8px;border-radius:8px;text-align:center}
+label{display:block;font-size:18px;margin:12px 0}input[type=text]{width:100%;padding:12px;box-sizing:border-box;border-radius:8px;border:1px solid #a8a29e}
+small{color:#57534e}</style></head><body><main>
+<h1>CamLink Pro</h1>
+<div class="card" id="consentCard"><h2>⚠️ আগে পড়ুন — আপনার অনুমতি ছাড়া কিছুই চালু হবে না</h2>
+<p id="who">লোড হচ্ছে…</p><p>নিচে টিক দেওয়া জিনিসগুলোই শুধু ওই ব্যক্তি দেখতে পাবেন, যতক্ষণ আপনি বন্ধ না করেন।
+আপনি যেকোনো সময় বড় লাল <b>বন্ধ করুন</b> বাটনে চাপ দিলেই সঙ্গে সঙ্গে সব বন্ধ হয়ে যাবে।
+আপনার SMS, password, পুরো contact list বা পুরো ফোন এই link দিয়ে দেখা যায় না।</p>
+<input type="text" id="guestName" placeholder="আপনার নাম (ঐচ্ছিক)"><div id="permList"></div>
+<button onclick="allow()">✅ আমি বুঝেছি, Allow করছি</button>
+<button class="grey" onclick="decline()">❌ না, আমি share করবো না</button><p id="msg"></p></div>
+<div class="card" id="liveCard" hidden>
+<div class="live">● LIVE — এখন share হচ্ছে। বন্ধ করতে নিচের লাল বাটনে চাপ দিন।</div>
+<video id="preview" autoplay muted playsinline></video>
+<div id="toggles"></div><div id="extra"></div>
+<button class="red" onclick="stopAll()">⏹ এখনই সব বন্ধ করুন</button><p id="liveMsg"></p></div>
+</main><script>
+const token=location.pathname.split("/join/")[1];
+const LABELS={camera:"📷 আমার Camera (live video)",microphone:"🎤 আমার Microphone (live শব্দ)",
+location:"📍 আমার Location",screen:"🖥 আমার Screen (আপনি বেছে দিলে)",
+files:"🖼 Gallery/Files (আপনি যেগুলো বেছে দেবেন শুধু সেগুলো)",
+contacts:"👤 Contacts (আপনি যেগুলো বেছে দেবেন শুধু সেগুলো)",device:"📱 Basic device info (browser, ভাষা, screen size)"};
+let stream=null,screenStream=null,pc=null,ws=null,sid=null,granted=new Set(),reconnectMs=1000,watchId=null;
+fetch("/api/guest/"+token).then(r=>{if(!r.ok)throw 0;return r.json()}).then(d=>{sid=d.id;
+who.innerHTML=`<b>${d.owner_name}</b> আপনাকে invite করেছেন: “${d.title}”<br><small>মেয়াদ শেষ: ${d.expires_at}</small>`;
+permList.innerHTML=d.requested_permissions.map(p=>`<label><input type="checkbox" value="${p}" checked> ${LABELS[p]||p}</label>`).join("");
+}).catch(()=>msg.textContent="এই invite link-টি ভুল বা মেয়াদ শেষ।");
+function decline(){document.body.innerHTML="<main><h2>ঠিক আছে, কিছুই share হয়নি।</h2><p>এই page বন্ধ করে দিন।</p></main>"}
+async function allow(){
+ granted=new Set([...document.querySelectorAll("#permList input:checked")].map(x=>x.value));
+ if(!granted.size){msg.textContent="কমপক্ষে একটা বেছে নিন, নাহলে ‘না’ বাটনে চাপ দিন।";return}
+ const device_info={platform:navigator.platform,language:navigator.language,screen:`${screen.width}x${screen.height}`,
+  timezone:Intl.DateTimeFormat().resolvedOptions().timeZone,browser:navigator.userAgent.slice(0,120)};
+ const r=await fetch(`/api/guest/${token}/consent`,{method:"POST",headers:{"Content-Type":"application/json"},
+  body:JSON.stringify({guest_name:guestName.value,granted_permissions:[...granted],device_info:granted.has("device")?device_info:{}})});
+ if(!r.ok){msg.textContent="সমস্যা হয়েছে, আবার চেষ্টা করুন।";return}
+ consentCard.hidden=true;liveCard.hidden=false;buildToggles();buildExtra();
+ await startMedia();connectWs();if(granted.has("location"))startLocation();
+}
+function buildToggles(){toggles.innerHTML="<h3>যেকোনো সময় আলাদা করে বন্ধ/চালু করুন</h3>"+
+ [...granted].map(p=>`<label><input type="checkbox" data-perm="${p}" checked onchange="togglePerm(this)"> ${LABELS[p]||p}</label>`).join("")}
+function buildExtra(){let h="";
+ if(granted.has("files"))h+=`<p>🖼 ছবি/ভিডিও বেছে পাঠান:<br><input type="file" accept="image/*,video/*,audio/*,.pdf,.txt" multiple onchange="uploadFiles(this)"></p>`;
+ if(granted.has("contacts")&&navigator.contacts?.select)h+=`<button class="grey" onclick="pickContacts()">👤 Contact বেছে share করুন</button>`;
+ else if(granted.has("contacts"))h+=`<p><small>এই browser-এ Contact Picker নেই, তাই contact share করা যাবে না।</small></p>`;
+ if(granted.has("screen"))h+=`<button class="grey" onclick="shareScreen()">🖥 Screen share শুরু করুন</button>`;
+ extra.innerHTML=h}
+async function startMedia(){const want={video:granted.has("camera")?{facingMode:"environment"}:false,audio:granted.has("microphone")};
+ if(!want.video&&!want.audio)return;
+ try{stream=await navigator.mediaDevices.getUserMedia(want);preview.srcObject=stream}
+ catch(e){liveMsg.textContent="Camera/mic permission পাওয়া যায়নি। Browser-এর permission Allow করুন।"}}
+async function connectWs(){const ice=await fetch("/api/ice-servers").then(r=>r.json());
+ pc=new RTCPeerConnection(ice);
+ stream?.getTracks().forEach(t=>pc.addTrack(t,stream));
+ screenStream?.getTracks().forEach(t=>pc.addTrack(t,screenStream));
+ pc.onicecandidate=e=>{if(e.candidate)ws?.send(JSON.stringify({type:"ice",candidate:e.candidate}))};
+ const proto=location.protocol==="https:"?"wss":"ws";
+ ws=new WebSocket(`${proto}://${location.host}/ws/${sid}?role=guest&token=${token}`);
+ ws.onopen=async()=>{reconnectMs=1000;liveMsg.textContent="Connected ● LIVE";
+  const offer=await pc.createOffer();await pc.setLocalDescription(offer);ws.send(JSON.stringify({type:"offer",sdp:offer}))};
+ ws.onmessage=async e=>{const m=JSON.parse(e.data);
+  if(m.type==="answer")await pc.setRemoteDescription(m.sdp);
+  if(m.type==="ice"&&m.candidate)try{await pc.addIceCandidate(m.candidate)}catch(_){}
+  if(m.type==="stopped")ended("অপর পক্ষ session বন্ধ করেছেন। সব share বন্ধ।")};
+ ws.onclose=()=>{if(!liveCard.hidden){liveMsg.textContent="Connection ছিন্ন, আবার চেষ্টা হচ্ছে…";
+  setTimeout(connectWs,reconnectMs);reconnectMs=Math.min(reconnectMs*2,15000)}}}
+async function togglePerm(el){const p=el.dataset.perm;el.checked?granted.add(p):granted.delete(p);
+ if(p==="camera")stream?.getVideoTracks().forEach(t=>t.enabled=el.checked);
+ if(p==="microphone")stream?.getAudioTracks().forEach(t=>t.enabled=el.checked);
+ if(p==="location"){el.checked?startLocation():stopLocation()}
+ if(p==="screen"&&!el.checked){screenStream?.getTracks().forEach(t=>t.stop());screenStream=null}
+ await fetch(`/api/guest/${token}/permissions`,{method:"POST",headers:{"Content-Type":"application/json"},
+  body:JSON.stringify({granted_permissions:[...granted]})})}
+function startLocation(){if(!navigator.geolocation)return;
+ watchId=navigator.geolocation.watchPosition(pos=>{
+  fetch(`/api/guest/${token}/location`,{method:"POST",headers:{"Content-Type":"application/json"},
+   body:JSON.stringify({lat:pos.coords.latitude,lon:pos.coords.longitude,accuracy:pos.coords.accuracy})});
+ },()=>liveMsg.textContent="Location permission পাওয়া যায়নি",{enableHighAccuracy:true})}
+function stopLocation(){if(watchId!==null)navigator.geolocation.clearWatch(watchId);watchId=null}
+async function shareScreen(){try{screenStream=await navigator.mediaDevices.getDisplayMedia({video:true});
+ screenStream.getTracks().forEach(t=>pc.addTrack(t,screenStream));
+ const offer=await pc.createOffer();await pc.setLocalDescription(offer);ws.send(JSON.stringify({type:"offer",sdp:offer}))}
+ catch(e){liveMsg.textContent="Screen share এই browser-এ হয়নি (iPhone Safari-তে সাধারণত হয় না)।"}}
+async function uploadFiles(input){for(const f of input.files){const fd=new FormData();fd.append("file",f);
+ const r=await fetch(`/api/guest/${token}/files`,{method:"POST",body:fd});
+ liveMsg.textContent=r.ok?`✅ ${f.name} পাঠানো হয়েছে`:`❌ ${f.name} পাঠানো যায়নি`}}
+async function pickContacts(){try{const picked=await navigator.contacts.select(["name","tel","email"],{multiple:true});
+ const contacts=picked.map(c=>({name:(c.name||[])[0]||"",tel:(c.tel||[])[0]||"",email:(c.email||[])[0]||""}));
+ await fetch(`/api/guest/${token}/contacts`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({contacts})});
+ liveMsg.textContent=`✅ ${contacts.length}টি contact পাঠানো হয়েছে`}catch(e){liveMsg.textContent="Contact বেছে নেওয়া বাতিল হয়েছে"}}
+function ended(text){stream?.getTracks().forEach(t=>t.stop());screenStream?.getTracks().forEach(t=>t.stop());stopLocation();
+ document.body.innerHTML=`<main><h2>${text}</h2><p>Camera/mic/location সব বন্ধ। Page বন্ধ করে দিন।</p></main>`}
+async function stopAll(){await fetch(`/api/guest/${token}/stop`,{method:"POST"});
+ try{ws?.send(JSON.stringify({type:"stop"}))}catch(_){} ended("✅ আপনি সব বন্ধ করেছেন।")}
+</script></body></html>

@@ -1,0 +1,46 @@
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: camlink
+      POSTGRES_USER: camlink
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-me}
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL","pg_isready -U camlink"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+  app:
+    build: .
+    environment:
+      CAMLINK_SECRET: ${CAMLINK_SECRET:-change-this-to-a-long-random-secret}
+      DATABASE_URL: postgresql://camlink:${POSTGRES_PASSWORD:-change-me}@db:5432/camlink
+      TURN_URL: ${TURN_URL:-}
+      TURN_USERNAME: ${TURN_USERNAME:-}
+      TURN_CREDENTIAL: ${TURN_CREDENTIAL:-}
+      UPLOAD_DIR: /app/uploads
+    volumes: [uploads:/app/uploads]
+    depends_on:
+      db: {condition: service_healthy}
+    expose: ["8000"]
+  caddy:
+    image: caddy:2-alpine
+    ports: ["80:80","443:443"]
+    environment:
+      DOMAIN: ${DOMAIN:-localhost}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on: [app]
+  coturn:
+    image: coturn/coturn:latest
+    profiles: ["turn"]
+    network_mode: host
+    command: >
+      -n --log-file=stdout --min-port=49152 --max-port=49200
+      --realm=${DOMAIN:-localhost}
+      --user=${TURN_USERNAME:-camlink}:${TURN_CREDENTIAL:-change-me-turn-password}
+      --lt-cred-mech --fingerprint
+volumes: {pgdata: {}, uploads: {}, caddy_data: {}, caddy_config: {}}

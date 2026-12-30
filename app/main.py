@@ -1,0 +1,379 @@
+"""CamLink Pro - consent-first camera/mic/location/file sharing via invite link.
+No covert access: guest sees exactly what is requested, must tap Allow,
+sees a LIVE indicator, and can stop instantly at any time.
+"""
+import asyncio, io, json, os, re
+from datetime import datetime, timezone, timedelta
+from pathlib import Path
+
+from fastapi import FastAPI, Depends, HTTPException, Request, WebSocket, WebSocketDisconnect, UploadFile, File, Header
+from fastapi.responses import HTMLResponse, FileResponse, Response, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
+
+from .db import Base, engine, get_db, SessionLocal
+from .models import Owner, LinkSession, SharedFile, SharedContact, LocationPing, AuditLog, now
+from .security import hash_password, verify_password, hash_token, new_token, make_jwt, verify_jwt
+from .ratelimit import rate_limit
+
+VERSION = "1.0.0"
+BASE_DIR = Path(__file__).resolve().parent.parent
+UPLOAD_DIR = Path(os.environ.get("UPLOAD_DIR", BASE_DIR / "uploads"))
+UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+MAX_FILE_MB = int(os.environ.get("MAX_FILE_MB", "25"))
+ALLOWED_PERMISSIONS = {"camera", "microphone", "location", "screen", "files", "contacts", "device"}
+ALLOWED_FILE_TYPES = ("image/", "video/", "audio/", "application/pdf", "text/plain")
+
+Base.metadata.create_all(bind=engine)
+app = FastAPI(title="CamLink Pro", version=VERSION)
+app.mount("/static", StaticFiles(directory=Path(__file__).parent / "static"), name="static")
+
+# live websocket peers: session_id -> {role: websocket}
+peers: dict[int, dict[str, WebSocket]] = {}
+
+def audit(db, event, owner_id=None, session_id=None, detail="", ip=""):
+    db.add(AuditLog(event=event, owner_id=owner_id, session_id=session_id, detail=detail[:500], ip=ip))
+    db.commit()
+
+def client_ip(request: Request) -> str:
+    return request.client.host if request.client else ""
+
+def current_owner(authorization: str = Header(default=""), db: Session = Depends(get_db)) -> Owner:
+    token = authorization.removeprefix("Bearer ").strip()
+    oid = verify_jwt(token) if token else None
+    owner = db.get(Owner, oid) if oid else None
+    if not owner:
+        raise HTTPException(401, "Login required / লগইন করুন")
+    return owner
+
+def aware(dt):
+    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+def session_or_404(db, sid):
+    s = db.get(LinkSession, sid)
+    if not s:
+        raise HTTPException(404, "Session not found")
+    if s.status in ("invited", "active") and aware(s.expires_at) < now():
+        s.status = "expired"; s.ended_at = now(); db.commit()
+    return s
+
+def guest_session(db, token: str) -> LinkSession:
+    s = db.query(LinkSession).filter_by(guest_token_hash=hash_token(token)).first()
+    if not s:
+        raise HTTPException(404, "Invalid or expired invite link")
+    if s.status in ("invited", "active") and aware(s.expires_at) < now():
+        s.status = "expired"; s.ended_at = now(); db.commit()
+    if s.status in ("revoked", "expired", "stopped"):
+        raise HTTPException(410, f"Session is {s.status}")
+    return s
+
+def session_dict(s: LinkSession, owner: Owner | None = None):
+    return {
+        "id": s.id, "title": s.title, "status": s.status,
+        "owner_name": owner.display_name or owner.email if owner else "",
+        "guest_name": s.guest_name,
+        "requested_permissions": [p for p in s.requested_permissions.split(",") if p],
+        "granted_permissions": [p for p in s.granted_permissions.split(",") if p],
+        "device_info": json.loads(s.device_info or "{}"),
+        "created_at": s.created_at.isoformat() if s.created_at else None,
+        "expires_at": s.expires_at.isoformat() if s.expires_at else None,
+        "started_at": s.started_at.isoformat() if s.started_at else None,
+        "ended_at": s.ended_at.isoformat() if s.ended_at else None,
+        "guest_connected": "guest" in peers.get(s.id, {}),
+        "owner_connected": "owner" in peers.get(s.id, {}),
+    }
+
+async def broadcast(sid: int, msg: dict, exclude_role: str | None = None):
+    current = asyncio.get_running_loop()
+    for role, (ws, loop) in list(peers.get(sid, {}).items()):
+        if role == exclude_role:
+            continue
+        try:
+            if loop is current:
+                await ws.send_json(msg)
+            else:  # peer socket lives on another event loop (e.g. tests)
+                fut = asyncio.run_coroutine_threadsafe(ws.send_json(msg), loop)
+                await asyncio.wrap_future(fut)
+        except Exception:
+            peers.get(sid, {}).pop(role, None)
+
+# ---------- schemas ----------
+class AuthIn(BaseModel):
+    email: str; password: str = Field(min_length=8); display_name: str = ""
+class CreateSessionIn(BaseModel):
+    title: str = "CamLink session"
+    permissions: list[str] = ["camera", "microphone"]
+    expiry_minutes: int = Field(default=60, ge=5, le=1440)
+class ConsentIn(BaseModel):
+    guest_name: str = ""
+    granted_permissions: list[str]
+    device_info: dict = {}
+class PermissionsIn(BaseModel):
+    granted_permissions: list[str]
+class LocationIn(BaseModel):
+    lat: float; lon: float; accuracy: float | None = None
+class ContactsIn(BaseModel):
+    contacts: list[dict]
+
+# ---------- pages ----------
+def page(name):
+    return HTMLResponse((Path(__file__).parent / "static" / name).read_text(encoding="utf-8"))
+
+@app.get("/", response_class=HTMLResponse)
+def home(): return page("owner.html")
+
+@app.get("/join/{token}", response_class=HTMLResponse)
+def join_page(token: str): return page("guest.html")
+
+@app.get("/health")
+def health(): return {"ok": True, "version": VERSION}
+
+@app.get("/api/ice-servers")
+def ice_servers():
+    servers = [{"urls": os.environ.get("STUN_URL", "stun:stun.l.google.com:19302")}]
+    if os.environ.get("TURN_URL"):
+        servers.append({"urls": os.environ["TURN_URL"],
+                        "username": os.environ.get("TURN_USERNAME", ""),
+                        "credential": os.environ.get("TURN_CREDENTIAL", "")})
+    return {"iceServers": servers}
+
+# ---------- owner auth ----------
+@app.post("/api/auth/register")
+def register(body: AuthIn, request: Request, db: Session = Depends(get_db)):
+    rate_limit(request, "auth", 20)
+    email = body.email.strip().lower()
+    if "@" not in email:
+        raise HTTPException(422, "Valid email required")
+    if db.query(Owner).filter_by(email=email).first():
+        raise HTTPException(409, "Email already registered, please login")
+    owner = Owner(email=email, password_hash=hash_password(body.password), display_name=body.display_name[:120])
+    db.add(owner); db.commit(); db.refresh(owner)
+    audit(db, "owner_registered", owner_id=owner.id, ip=client_ip(request))
+    return {"token": make_jwt(owner.id), "email": email}
+
+@app.post("/api/auth/login")
+def login(body: AuthIn, request: Request, db: Session = Depends(get_db)):
+    rate_limit(request, "auth", 20)
+    owner = db.query(Owner).filter_by(email=body.email.strip().lower()).first()
+    if not owner or not verify_password(body.password, owner.password_hash):
+        audit(db, "login_failed", owner_id=owner.id if owner else None, ip=client_ip(request))
+        raise HTTPException(401, "Wrong email or password")
+    audit(db, "owner_login", owner_id=owner.id, ip=client_ip(request))
+    return {"token": make_jwt(owner.id), "email": owner.email}
+
+# ---------- sessions (owner) ----------
+@app.post("/api/sessions")
+def create_session(body: CreateSessionIn, request: Request, owner: Owner = Depends(current_owner), db: Session = Depends(get_db)):
+    rate_limit(request, "invite", 30)
+    perms = [p for p in body.permissions if p in ALLOWED_PERMISSIONS]
+    if not perms:
+        raise HTTPException(422, "Choose at least one permission")
+    token = new_token()
+    s = LinkSession(owner_id=owner.id, title=body.title[:200],
+                    guest_token_hash=hash_token(token),
+                    requested_permissions=",".join(perms),
+                    expires_at=now() + timedelta(minutes=body.expiry_minutes))
+    db.add(s); db.commit(); db.refresh(s)
+    audit(db, "session_created", owner.id, s.id, ",".join(perms), client_ip(request))
+    base = str(request.base_url).rstrip("/")
+    return {**session_dict(s, owner), "invite_url": f"{base}/join/{token}", "guest_token": token}
+
+@app.get("/api/sessions")
+def list_sessions(owner: Owner = Depends(current_owner), db: Session = Depends(get_db)):
+    rows = db.query(LinkSession).filter_by(owner_id=owner.id).order_by(LinkSession.id.desc()).limit(100).all()
+    for s in rows:
+        session_or_404(db, s.id)
+    return [session_dict(s, owner) for s in rows]
+
+@app.get("/api/sessions/{sid}")
+def get_session(sid: int, owner: Owner = Depends(current_owner), db: Session = Depends(get_db)):
+    s = session_or_404(db, sid)
+    if s.owner_id != owner.id: raise HTTPException(403, "Not your session")
+    files = db.query(SharedFile).filter_by(session_id=sid).all()
+    contacts = db.query(SharedContact).filter_by(session_id=sid).all()
+    pings = db.query(LocationPing).filter_by(session_id=sid).order_by(LocationPing.id.desc()).limit(20).all()
+    return {**session_dict(s, owner),
+            "files": [{"id": f.id, "filename": f.filename, "size": f.size, "content_type": f.content_type} for f in files],
+            "contacts": [{"name": c.name, "tel": c.tel, "email": c.email} for c in contacts],
+            "locations": [{"lat": p.lat, "lon": p.lon, "accuracy": p.accuracy,
+                           "at": p.created_at.isoformat() if p.created_at else None} for p in pings]}
+
+@app.post("/api/sessions/{sid}/revoke")
+async def revoke_session(sid: int, owner: Owner = Depends(current_owner), db: Session = Depends(get_db)):
+    s = session_or_404(db, sid)
+    if s.owner_id != owner.id: raise HTTPException(403, "Not your session")
+    s.status = "revoked"; s.ended_at = now(); db.commit()
+    audit(db, "session_revoked", owner.id, sid)
+    await broadcast(sid, {"type": "stopped", "by": "owner"})
+    return session_dict(s, owner)
+
+@app.post("/api/sessions/{sid}/stop")
+async def owner_stop(sid: int, owner: Owner = Depends(current_owner), db: Session = Depends(get_db)):
+    s = session_or_404(db, sid)
+    if s.owner_id != owner.id: raise HTTPException(403, "Not your session")
+    s.status = "stopped"; s.ended_at = now(); db.commit()
+    audit(db, "session_stopped_owner", owner.id, sid)
+    await broadcast(sid, {"type": "stopped", "by": "owner"})
+    return session_dict(s, owner)
+
+@app.get("/api/sessions/{sid}/qr.svg")
+def session_qr(sid: int, url: str, owner: Owner = Depends(current_owner), db: Session = Depends(get_db)):
+    s = session_or_404(db, sid)
+    if s.owner_id != owner.id: raise HTTPException(403, "Not your session")
+    if "/join/" not in url: raise HTTPException(422, "QR url must be the invite url")
+    import segno
+    buf = io.BytesIO()
+    segno.make(url, error="m").save(buf, kind="svg", scale=6)
+    return Response(buf.getvalue(), media_type="image/svg+xml")
+
+@app.get("/api/sessions/{sid}/files/{fid}")
+def download_file(sid: int, fid: int, owner: Owner = Depends(current_owner), db: Session = Depends(get_db)):
+    s = session_or_404(db, sid)
+    if s.owner_id != owner.id: raise HTTPException(403, "Not your session")
+    f = db.get(SharedFile, fid)
+    if not f or f.session_id != sid: raise HTTPException(404, "File not found")
+    path = UPLOAD_DIR / f.stored_name
+    if not path.exists(): raise HTTPException(404, "File missing on server")
+    audit(db, "file_downloaded", owner.id, sid, f.filename)
+    return FileResponse(path, filename=f.filename, media_type=f.content_type)
+
+@app.get("/api/audit")
+def audit_list(owner: Owner = Depends(current_owner), db: Session = Depends(get_db)):
+    rows = db.query(AuditLog).filter_by(owner_id=owner.id).order_by(AuditLog.id.desc()).limit(200).all()
+    return [{"event": r.event, "session_id": r.session_id, "detail": r.detail,
+             "at": r.created_at.isoformat() if r.created_at else None} for r in rows]
+
+# ---------- guest (consent-first) ----------
+@app.get("/api/guest/{token}")
+def guest_info(token: str, request: Request, db: Session = Depends(get_db)):
+    rate_limit(request, "join", 30)
+    s = guest_session(db, token)
+    owner = db.get(Owner, s.owner_id)
+    return session_dict(s, owner)
+
+@app.post("/api/guest/{token}/consent")
+async def guest_consent(token: str, body: ConsentIn, request: Request, db: Session = Depends(get_db)):
+    rate_limit(request, "join", 30)
+    s = guest_session(db, token)
+    requested = set(s.requested_permissions.split(","))
+    granted = [p for p in body.granted_permissions if p in requested and p in ALLOWED_PERMISSIONS]
+    if not granted:
+        raise HTTPException(422, "Please allow at least one item, or close this page to decline")
+    s.granted_permissions = ",".join(granted)
+    s.guest_name = body.guest_name[:120]
+    # basic device info only, whitelisted keys
+    s.device_info = json.dumps({k: str(v)[:200] for k, v in body.device_info.items()
+                                if k in ("platform", "language", "screen", "timezone", "browser")})
+    s.status = "active"; s.started_at = s.started_at or now(); db.commit()
+    audit(db, "guest_consented", s.owner_id, s.id, ",".join(granted), client_ip(request))
+    await broadcast(s.id, {"type": "status", "session": session_dict(s)})
+    return session_dict(s)
+
+@app.post("/api/guest/{token}/permissions")
+async def guest_permissions(token: str, body: PermissionsIn, db: Session = Depends(get_db)):
+    s = guest_session(db, token)
+    requested = set(s.requested_permissions.split(","))
+    granted = [p for p in body.granted_permissions if p in requested]
+    s.granted_permissions = ",".join(granted); db.commit()
+    audit(db, "guest_permissions_changed", s.owner_id, s.id, ",".join(granted))
+    await broadcast(s.id, {"type": "permissions", "granted_permissions": granted})
+    return session_dict(s)
+
+@app.post("/api/guest/{token}/stop")
+async def guest_stop(token: str, db: Session = Depends(get_db)):
+    s = guest_session(db, token)
+    s.status = "stopped"; s.ended_at = now(); db.commit()
+    audit(db, "session_stopped_guest", s.owner_id, s.id)
+    await broadcast(s.id, {"type": "stopped", "by": "guest"})
+    return {"ok": True, "status": "stopped"}
+
+@app.post("/api/guest/{token}/location")
+async def guest_location(token: str, body: LocationIn, db: Session = Depends(get_db)):
+    s = guest_session(db, token)
+    if "location" not in s.granted_permissions.split(","):
+        raise HTTPException(403, "Location was not allowed by guest")
+    if not (-90 <= body.lat <= 90 and -180 <= body.lon <= 180):
+        raise HTTPException(422, "Invalid coordinates")
+    db.add(LocationPing(session_id=s.id, lat=body.lat, lon=body.lon, accuracy=body.accuracy)); db.commit()
+    await broadcast(s.id, {"type": "location", "lat": body.lat, "lon": body.lon, "accuracy": body.accuracy})
+    return {"ok": True}
+
+@app.post("/api/guest/{token}/contacts")
+async def guest_contacts(token: str, body: ContactsIn, db: Session = Depends(get_db)):
+    s = guest_session(db, token)
+    if "contacts" not in s.granted_permissions.split(","):
+        raise HTTPException(403, "Contacts were not allowed by guest")
+    saved = 0
+    for c in body.contacts[:50]:  # only contacts the guest picked in the browser picker
+        db.add(SharedContact(session_id=s.id, name=str(c.get("name", ""))[:200],
+                             tel=str(c.get("tel", ""))[:100], email=str(c.get("email", ""))[:200]))
+        saved += 1
+    db.commit()
+    audit(db, "contacts_shared", s.owner_id, s.id, f"{saved} contacts")
+    await broadcast(s.id, {"type": "contacts", "count": saved})
+    return {"ok": True, "saved": saved}
+
+@app.post("/api/guest/{token}/files")
+async def guest_upload(token: str, file: UploadFile = File(...), db: Session = Depends(get_db)):
+    s = guest_session(db, token)
+    if "files" not in s.granted_permissions.split(","):
+        raise HTTPException(403, "File sharing was not allowed by guest")
+    if not (file.content_type or "").startswith(ALLOWED_FILE_TYPES):
+        raise HTTPException(415, "Only image/video/audio/pdf/text files the guest selects")
+    data = await file.read()
+    if len(data) > MAX_FILE_MB * 1024 * 1024:
+        raise HTTPException(413, f"File too large, max {MAX_FILE_MB} MB")
+    safe = re.sub(r"[^A-Za-z0-9._-]", "_", Path(file.filename or "file").name)[:120]
+    stored = f"{s.id}_{new_token()[:12]}_{safe}"
+    (UPLOAD_DIR / stored).write_bytes(data)
+    row = SharedFile(session_id=s.id, filename=safe, stored_name=stored,
+                     content_type=file.content_type, size=len(data))
+    db.add(row); db.commit(); db.refresh(row)
+    audit(db, "file_shared", s.owner_id, s.id, safe)
+    await broadcast(s.id, {"type": "file", "id": row.id, "filename": safe, "size": len(data)})
+    return {"ok": True, "id": row.id, "filename": safe, "size": len(data)}
+
+# ---------- websocket signaling ----------
+@app.websocket("/ws/{sid}")
+async def ws_signaling(websocket: WebSocket, sid: int, role: str, token: str):
+    db = next(get_db())
+    try:
+        s = db.get(LinkSession, sid)
+        if not s or role not in ("owner", "guest"):
+            await websocket.close(code=4404); return
+        if role == "owner":
+            if verify_jwt(token) != s.owner_id:
+                await websocket.close(code=4401); return
+        else:
+            if hash_token(token) != s.guest_token_hash or s.status != "active":
+                await websocket.close(code=4401); return
+        await websocket.accept()
+        status_msg = {"type": "status", "session": session_dict(s)}
+        db.close()  # don't hold a DB transaction open for the socket's lifetime
+        peers.setdefault(sid, {})[role] = (websocket, asyncio.get_running_loop())
+        await broadcast(sid, {"type": "peer_joined", "role": role}, exclude_role=role)
+        await websocket.send_json(status_msg)
+        while True:
+            msg = await websocket.receive_json()
+            if msg.get("type") in ("offer", "answer", "ice", "permissions", "status", "ping"):
+                if msg.get("type") == "ping":
+                    await websocket.send_json({"type": "pong"}); continue
+                await broadcast(sid, {**msg, "from": role}, exclude_role=role)
+            elif msg.get("type") == "stop":
+                db2 = SessionLocal()
+                try:
+                    s = db2.get(LinkSession, sid)
+                    if s and s.status == "active":
+                        s.status = "stopped"; s.ended_at = now(); db2.commit()
+                        audit(db2, f"session_stopped_{role}_ws", s.owner_id, sid)
+                finally:
+                    db2.close()
+                await broadcast(sid, {"type": "stopped", "by": role})
+                break
+    except WebSocketDisconnect:
+        pass
+    finally:
+        peers.get(sid, {}).pop(role, None)
+        await broadcast(sid, {"type": "peer_left", "role": role}, exclude_role=role)
+        db.close()

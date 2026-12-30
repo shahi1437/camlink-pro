@@ -1,0 +1,74 @@
+<!doctype html><html lang="bn"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CamLink Pro — Owner Dashboard</title>
+<style>body{font-family:system-ui;margin:0;background:#0f172a;color:#e2e8f0}main{max-width:900px;margin:auto;padding:16px}
+.card{background:#1e293b;border-radius:14px;padding:16px;margin:12px 0}button{background:#2563eb;color:#fff;border:0;padding:12px 18px;border-radius:10px;font-size:16px;cursor:pointer}
+button.red{background:#dc2626}input{padding:10px;border-radius:8px;border:1px solid #475569;width:100%;margin:6px 0;box-sizing:border-box}
+video{width:100%;background:#000;border-radius:12px;aspect-ratio:16/9}.live{color:#f87171;font-weight:800}
+label{display:block;margin:6px 0}a{color:#93c5fd;word-break:break-all}small{color:#94a3b8}</style></head><body><main>
+<h1>CamLink Pro</h1><p>Invite link পাঠান। Guest নিজে Allow না করলে camera/mic/location কিছুই চালু হবে না।</p>
+<div class="card" id="authCard"><h2>Owner Login / Register</h2>
+<input id="name" placeholder="আপনার নাম (guest দেখতে পাবে)">
+<input id="email" type="email" placeholder="Email"><input id="password" type="password" placeholder="Password (কমপক্ষে ৮ অক্ষর)">
+<button onclick="auth('register')">Register</button> <button onclick="auth('login')">Login</button>
+<p id="authMsg"></p></div>
+<div class="card" id="createCard" hidden><h2>নতুন Invite Link</h2>
+<input id="title" value="CamLink session"><div id="perms"></div>
+<label>মেয়াদ (মিনিট) <input id="expiry" type="number" value="60" min="5" max="1440"></label>
+<button onclick="createSession()">Invite Link + QR বানান</button>
+<p id="invite"></p><img id="qr" alt="QR code" style="background:#fff;padding:8px;border-radius:8px;max-width:220px" hidden></div>
+<div class="card" id="liveCard" hidden><h2><span class="live" id="liveBadge" hidden>● LIVE</span> Viewer</h2>
+<video id="remote" autoplay playsinline controls></video>
+<p id="status">Guest-এর অপেক্ষা…</p><p id="shared"></p>
+<button class="red" onclick="stopSession()">⏹ Session বন্ধ করুন</button>
+<button onclick="loadSessions()">History Refresh</button></div>
+<div class="card"><h2>Session History</h2><div id="history">Login করলে দেখা যাবে</div></div>
+<div class="card"><h2>Audit Log</h2><div id="audit"></div></div>
+</main><script>
+const PERMS=[["camera","📷 Camera"],["microphone","🎤 Microphone"],["location","📍 Location"],["screen","🖥 Screen share"],["files","🖼 Gallery / Files (guest বেছে দেবে)"],["contacts","👤 Contacts (guest বেছে দেবে)"],["device","📱 Basic device info"]];
+document.getElementById('perms').innerHTML=PERMS.map(([v,l])=>`<label><input type="checkbox" value="${v}" ${["camera","microphone","location","files"].includes(v)?"checked":""} style="width:auto"> ${l}</label>`).join("");
+let jwt=localStorage.getItem("camlink_jwt")||"",sid=null,ws=null,pc=null,reconnectMs=1000;
+const H=()=>({Authorization:"Bearer "+jwt,"Content-Type":"application/json"});
+async function api(path,opt={}){const r=await fetch(path,{...opt,headers:{...H(),...(opt.headers||{})}});const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.detail||r.status);return d}
+async function auth(kind){try{const d=await api("/api/auth/"+kind,{method:"POST",body:JSON.stringify({email:email.value,password:password.value,display_name:name.value})});
+jwt=d.token;localStorage.setItem("camlink_jwt",jwt);showApp()}catch(e){authMsg.textContent=e.message}}
+function showApp(){authCard.hidden=true;createCard.hidden=false;liveCard.hidden=false;loadSessions();loadAudit()}
+if(jwt)showApp();
+async function createSession(){const permissions=[...document.querySelectorAll("#perms input:checked")].map(x=>x.value);
+const d=await api("/api/sessions",{method:"POST",body:JSON.stringify({title:title.value,permissions,expiry_minutes:+expiry.value})});
+sid=d.id;invite.innerHTML=`Invite link (guest-কে পাঠান):<br><a href="${d.invite_url}">${d.invite_url}</a>`;
+fetch(`/api/sessions/${sid}/qr.svg?url=${encodeURIComponent(d.invite_url)}`,{headers:H()}).then(r=>r.blob()).then(b=>{qr.src=URL.createObjectURL(b);qr.hidden=false});
+connectWs();loadSessions()}
+async function connectWs(){if(!sid)return;const ice=await api("/api/ice-servers");
+pc=new RTCPeerConnection(ice);pc.ontrack=e=>{remote.srcObject=e.streams[0];liveBadge.hidden=false};
+pc.onicecandidate=e=>{if(e.candidate)ws?.send(JSON.stringify({type:"ice",candidate:e.candidate}))};
+const proto=location.protocol==="https:"?"wss":"ws";
+ws=new WebSocket(`${proto}://${location.host}/ws/${sid}?role=owner&token=${jwt}`);
+ws.onopen=()=>{reconnectMs=1000;status.textContent="Connected. Guest Allow করলে live শুরু হবে।"};
+ws.onmessage=async e=>{const m=JSON.parse(e.data);
+ if(m.type==="offer"){await pc.setRemoteDescription(m.sdp);const a=await pc.createAnswer();await pc.setLocalDescription(a);ws.send(JSON.stringify({type:"answer",sdp:a}))}
+ if(m.type==="ice"&&m.candidate)try{await pc.addIceCandidate(m.candidate)}catch(_){}
+ if(m.type==="status")status.textContent=`Status: ${m.session.status} | Guest: ${m.session.guest_name||"-"} | Allowed: ${m.session.granted_permissions.join(", ")||"-"}`;
+ if(m.type==="permissions")status.textContent="Guest permissions বদলেছে: "+(m.granted_permissions.join(", ")||"সব বন্ধ");
+ if(m.type==="location")shared.innerHTML=`📍 Location: <a target="_blank" href="https://maps.google.com/?q=${m.lat},${m.lon}">${m.lat}, ${m.lon}</a>`;
+ if(m.type==="file")shared.innerHTML+=`<br>🖼 File এসেছে: ${m.filename} (History থেকে download)`;
+ if(m.type==="contacts")shared.innerHTML+=`<br>👤 ${m.count}টি contact share হয়েছে`;
+ if(m.type==="stopped"){status.textContent="Session বন্ধ হয়েছে ("+m.by+")";liveBadge.hidden=true;remote.srcObject=null;loadSessions()}};
+ws.onclose=()=>{if(sid){status.textContent="Connection ছিন্ন, আবার চেষ্টা হচ্ছে…";setTimeout(connectWs,reconnectMs);reconnectMs=Math.min(reconnectMs*2,15000)}}}
+async function stopSession(){if(!sid)return;await api(`/api/sessions/${sid}/stop`,{method:"POST"});liveBadge.hidden=true;remote.srcObject=null;loadSessions()}
+async function loadSessions(){if(!jwt)return;const rows=await api("/api/sessions");
+history.innerHTML=rows.map(s=>`<p>#${s.id} ${s.title} — <b>${s.status}</b> | guest: ${s.guest_name||"-"} | allowed: ${s.granted_permissions.join(",")||"-"} | expires ${s.expires_at}
+ <button onclick="watch(${s.id})">Watch</button> <button class="red" onclick="revoke(${s.id})">Revoke</button>
+ <button onclick="details(${s.id})">Files/Contacts/Location</button></p>`).join("")||"কোনো session নেই"}
+function watch(id){sid=id;connectWs()}
+async function revoke(id){await api(`/api/sessions/${id}/revoke`,{method:"POST"});loadSessions()}
+async function details(id){const d=await api(`/api/sessions/${id}`);
+shared.innerHTML="Files: "+d.files.map(f=>`<a href="#" onclick="dl(${id},${f.id},'${f.filename}');return false">${f.filename}</a>`).join(", ")+
+"<br>Contacts: "+d.contacts.map(c=>`${c.name} ${c.tel} ${c.email}`).join("; ")+
+"<br>Locations: "+d.locations.map(l=>`${l.lat},${l.lon}`).join("; ")+
+"<br>Device: "+JSON.stringify(d.device_info)}
+async function dl(s2,fid,nm){const r=await fetch(`/api/sessions/${s2}/files/${fid}`,{headers:H()});const b=await r.blob();
+const a=document.createElement("a");a.href=URL.createObjectURL(b);a.download=nm;a.click()}
+async function loadAudit(){if(!jwt)return;const rows=await api("/api/audit");
+audit.innerHTML=rows.slice(0,30).map(r=>`<small>${r.at} — ${r.event} ${r.detail||""}</small>`).join("<br>")}
+</script></body></html>

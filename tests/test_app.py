@@ -1,0 +1,134 @@
+import os, tempfile
+os.environ["DATABASE_URL"] = f"sqlite:///{tempfile.mkdtemp()}/test.db"
+os.environ["UPLOAD_DIR"] = tempfile.mkdtemp()
+os.environ["CAMLINK_SECRET"] = "test-secret"
+
+from fastapi.testclient import TestClient
+from app.main import app
+from app.security import hash_password, verify_password, hash_token, make_jwt, verify_jwt
+
+client = TestClient(app)
+
+def owner_headers(email="owner@test.com"):
+    r = client.post("/api/auth/register", json={"email": email, "password": "password123", "display_name": "Shahidur"})
+    if r.status_code == 409:
+        r = client.post("/api/auth/login", json={"email": email, "password": "password123"})
+    assert r.status_code == 200, r.text
+    return {"Authorization": "Bearer " + r.json()["token"]}
+
+def make_session(headers, perms=None):
+    r = client.post("/api/sessions", headers=headers,
+                    json={"title": "Test", "permissions": perms or ["camera", "microphone", "location", "files", "contacts", "device"],
+                          "expiry_minutes": 60})
+    assert r.status_code == 200, r.text
+    return r.json()
+
+def test_health_and_pages():
+    assert client.get("/health").json()["ok"] is True
+    assert "CamLink Pro" in client.get("/").text
+    assert "অনুমতি" in client.get("/join/abc").text
+
+def test_password_and_jwt_and_token_hash():
+    h = hash_password("secret123")
+    assert verify_password("secret123", h) and not verify_password("wrong", h)
+    assert verify_jwt(make_jwt(7)) == 7
+    assert hash_token("abc") != "abc" and len(hash_token("abc")) == 64
+
+def test_register_login_wrong_password():
+    h = owner_headers("a@test.com")
+    assert h["Authorization"].startswith("Bearer ")
+    r = client.post("/api/auth/login", json={"email": "a@test.com", "password": "wrongpass"})
+    assert r.status_code == 401
+
+def test_session_requires_auth_and_valid_perms():
+    assert client.post("/api/sessions", json={"permissions": ["camera"]}).status_code == 401
+    h = owner_headers("b@test.com")
+    r = client.post("/api/sessions", headers=h, json={"permissions": ["sms", "passwords"]})
+    assert r.status_code == 422  # covert/impossible features are not offered
+
+def test_consent_flow_and_no_access_before_consent():
+    h = owner_headers("c@test.com")
+    s = make_session(h)
+    token = s["guest_token"]
+    info = client.get(f"/api/guest/{token}").json()
+    assert info["status"] == "invited" and info["granted_permissions"] == []
+    # location before consent is refused
+    r = client.post(f"/api/guest/{token}/location", json={"lat": 23.8, "lon": 90.4})
+    assert r.status_code == 403
+    # consent with subset only
+    r = client.post(f"/api/guest/{token}/consent", json={
+        "guest_name": "Guest", "granted_permissions": ["camera", "location", "files", "contacts", "device", "sms"],
+        "device_info": {"platform": "Android", "language": "bn", "evil": "x"}})
+    assert r.status_code == 200, r.text
+    d = r.json()
+    assert d["status"] == "active" and "sms" not in d["granted_permissions"]
+    assert "evil" not in d["device_info"]
+    # now location works
+    assert client.post(f"/api/guest/{token}/location", json={"lat": 23.8, "lon": 90.4}).status_code == 200
+    return h, s, token
+
+def test_file_contacts_and_owner_download():
+    h, s, token = test_consent_flow_and_no_access_before_consent()
+    r = client.post(f"/api/guest/{token}/files", files={"file": ("photo.jpg", b"fakejpg", "image/jpeg")})
+    assert r.status_code == 200, r.text
+    fid = r.json()["id"]
+    r = client.post(f"/api/guest/{token}/files", files={"file": ("evil.exe", b"x", "application/x-msdownload")})
+    assert r.status_code == 415
+    r = client.post(f"/api/guest/{token}/contacts", json={"contacts": [{"name": "Ma", "tel": "01", "email": ""}]})
+    assert r.json()["saved"] == 1
+    detail = client.get(f"/api/sessions/{s['id']}", headers=h).json()
+    assert detail["files"][0]["filename"] == "photo.jpg"
+    assert detail["contacts"][0]["name"] == "Ma"
+    assert detail["locations"][0]["lat"] == 23.8
+    dl = client.get(f"/api/sessions/{s['id']}/files/{fid}", headers=h)
+    assert dl.status_code == 200 and dl.content == b"fakejpg"
+    # other owner cannot download
+    h2 = owner_headers("other@test.com")
+    assert client.get(f"/api/sessions/{s['id']}/files/{fid}", headers=h2).status_code == 403
+
+def test_permission_toggle_and_guest_stop_instant():
+    h = owner_headers("d@test.com"); s = make_session(h); token = s["guest_token"]
+    client.post(f"/api/guest/{token}/consent", json={"granted_permissions": ["camera", "location"]})
+    r = client.post(f"/api/guest/{token}/permissions", json={"granted_permissions": ["camera"]})
+    assert r.json()["granted_permissions"] == ["camera"]
+    assert client.post(f"/api/guest/{token}/location", json={"lat": 1, "lon": 1}).status_code == 403
+    assert client.post(f"/api/guest/{token}/stop").json()["status"] == "stopped"
+    assert client.get(f"/api/guest/{token}").status_code == 410
+
+def test_revoke_history_audit_qr_ice():
+    h = owner_headers("e@test.com"); s = make_session(h)
+    assert client.get("/api/ice-servers").json()["iceServers"]
+    qr = client.get(f"/api/sessions/{s['id']}/qr.svg", headers=h, params={"url": s["invite_url"]})
+    assert qr.status_code == 200 and b"<svg" in qr.content
+    assert client.post(f"/api/sessions/{s['id']}/revoke", headers=h).json()["status"] == "revoked"
+    assert client.get(f"/api/guest/{s['guest_token']}").status_code == 410
+    history = client.get("/api/sessions", headers=h).json()
+    assert any(x["id"] == s["id"] for x in history)
+    audit = client.get("/api/audit", headers=h).json()
+    assert any(a["event"] == "session_revoked" for a in audit)
+
+def test_websocket_signaling_and_stop():
+    h = owner_headers("f@test.com"); s = make_session(h); token = s["guest_token"]
+    client.post(f"/api/guest/{token}/consent", json={"granted_permissions": ["camera"]})
+    jwt = h["Authorization"].split()[1]
+    with client.websocket_connect(f"/ws/{s['id']}?role=owner&token={jwt}") as owner_ws:
+        assert owner_ws.receive_json()["type"] == "status"
+        with client.websocket_connect(f"/ws/{s['id']}?role=guest&token={token}") as guest_ws:
+            assert guest_ws.receive_json()["type"] == "status"
+            assert owner_ws.receive_json()["type"] == "peer_joined"
+            guest_ws.send_json({"type": "offer", "sdp": {"type": "offer", "sdp": "x"}})
+            msg = owner_ws.receive_json()
+            assert msg["type"] == "offer" and msg["from"] == "guest"
+            guest_ws.send_json({"type": "stop"})
+            assert owner_ws.receive_json()["type"] == "stopped"
+    detail = client.get(f"/api/sessions/{s['id']}", headers=h).json()
+    assert detail["status"] == "stopped"
+
+def test_websocket_rejects_bad_token():
+    h = owner_headers("g@test.com"); s = make_session(h)
+    try:
+        with client.websocket_connect(f"/ws/{s['id']}?role=guest&token=wrong") as ws:
+            ws.receive_json()
+        assert False, "should have closed"
+    except Exception:
+        pass
