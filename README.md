@@ -1,4 +1,4 @@
-# CamLink Pro v1.2.0
+# CamLink Pro v1.2.1
 
 Consent-first invite-link sharing: owner একটা link/QR পাঠায়, guest (Android Chrome / iPhone Safari)
 নিজে দেখে Allow করলেই শুধু camera, microphone, location, screen, বেছে দেওয়া file/contact share হয়।
@@ -108,3 +108,7 @@ STUN-only cannot cross some mobile NATs. Free option without card: create a free
   enter that key. Without `ADMIN_KEY` set, the admin API returns 503.
 - Note: Render free SQLite resets on redeploy/restart, so the user list
   only shows users registered since the last restart.
+
+## v1.2.1 — Easy admin
+
+`/admin` now opens with the site owner's normal login (email from `ADMIN_EMAIL` env, default the owner's Gmail): login/register on the home page with that email, then open `/admin` — no key to copy. `ADMIN_KEY` still works as a fallback under "Admin key দিয়ে ঢুকুন" on the page. Other accounts get 403. Passwords are still hashed and never shown.

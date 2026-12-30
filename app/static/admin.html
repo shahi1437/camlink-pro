@@ -16,27 +16,43 @@ th,td{padding:8px;border-bottom:1px solid #334155;text-align:left;word-break:bre
 .scroll{overflow-x:auto}
 </style></head><body>
 <div class="card">
-<h1>🔐 CamLink Pro Admin</h1>
-<p>শুধু site owner-এর জন্য। Admin key দিন।</p>
+<h1>👑 CamLink Pro Admin</h1>
+<p id="hint">দেখতেছি তুমি login করা আছো কিনা…</p>
 <div class="warn">⚠️ User-দের password hash করে রাখা হয়, আসল password কেউ দেখতে পারে না — এই panel-এও কখনো দেখানো হয় না।<br>
 Passwords are stored hashed and are never shown here.</div>
-<p><input id="adminKey" type="password" placeholder="ADMIN_KEY" autocomplete="off"></p>
-<button id="loadBtn" onclick="loadAdmin()">দেখাও / Load</button>
 <p id="msg"></p>
+<details style="margin-top:14px">
+<summary style="cursor:pointer;color:#93c5fd">Admin key দিয়ে ঢুকুন (শুধু দরকার হইলে)</summary>
+<p><input id="adminKey" type="password" placeholder="ADMIN_KEY" autocomplete="off"></p>
+<button id="loadBtn" onclick="loadAdmin(true)">Key দিয়ে দেখাও</button>
+</details>
 </div>
 <div id="out"></div>
 <script>
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const fmt=s=>s?new Date(s).toLocaleString():"—";
 document.getElementById("adminKey").value=sessionStorage.getItem("camlink_admin_key")||"";
-async function loadAdmin(){
+async function loadAdmin(useKey){
+  const msg=document.getElementById("msg"), hint=document.getElementById("hint");
+  const jwt=localStorage.getItem("camlink_jwt")||"";
   const key=document.getElementById("adminKey").value.trim();
-  const msg=document.getElementById("msg"); msg.textContent="Loading…";
+  const headers={};
+  if(useKey&&key) headers["X-Admin-Key"]=key;
+  else if(jwt) headers["Authorization"]="Bearer "+jwt;
+  else if(key) headers["X-Admin-Key"]=key;
+  else { hint.innerHTML='আগে home page-এ <b>নিজের email</b> দিয়ে login/register করো, তারপর এখানে ফিরে আসো।<br><br><a href="/" style="display:block;text-align:center;background:#2563eb;color:#fff;padding:14px;border-radius:10px;font-weight:700;text-decoration:none">🏠 Home page-এ যাও, login করো</a>'; return; }
+  msg.textContent="Loading…";
   try{
-    const r=await fetch("/api/admin/overview",{headers:{"X-Admin-Key":key}});
+    const r=await fetch("/api/admin/overview",{headers});
     const d=await r.json().catch(()=>({}));
+    if(r.status===401||r.status===403){
+      hint.innerHTML='তুমি admin account-এ login করা নাই। Home page-এ <b>নিজের email</b> দিয়ে login/register করো, তারপর এখানে ফিরে আসো।<br><br><a href="/" style="display:block;text-align:center;background:#2563eb;color:#fff;padding:14px;border-radius:10px;font-weight:700;text-decoration:none">🏠 Home page-এ যাও, login করো</a>';
+      msg.textContent="";
+      return;
+    }
     if(!r.ok) throw new Error(d.detail||("Error "+r.status));
-    sessionStorage.setItem("camlink_admin_key",key);
+    if(headers["X-Admin-Key"]) sessionStorage.setItem("camlink_admin_key",key);
+    hint.textContent="✅ ঢুকছো! নিচে দেখো কারা site চালাইতেছে।";
     msg.textContent="";
     const users=d.users.map(u=>`<tr><td>${esc(u.name)||"—"}</td><td>${esc(u.email)}</td><td>${fmt(u.registered_at)}</td><td>${fmt(u.last_login_at)}</td><td>${u.sessions}</td><td>${u.active_sessions}</td></tr>`).join("");
     const sess=d.recent_sessions.map(s=>`<tr><td>#${s.id}</td><td>${esc(s.owner_name)}<br><small>${esc(s.owner_email)}</small></td><td>${esc(s.title)}</td><td>${esc(s.status)}${s.guest_connected?" ● guest":""}</td><td>${esc(s.guest_name)||"—"}</td><td>${fmt(s.created_at)}</td></tr>`).join("");
@@ -57,5 +73,5 @@ async function loadAdmin(){
     <div class="card"><h2>🧾 Audit summary</h2><table><tr><th>Event</th><th>Count</th></tr>${audit}</table></div>`;
   }catch(e){ msg.textContent="❌ "+e.message; }
 }
-if(sessionStorage.getItem("camlink_admin_key")) loadAdmin();
+loadAdmin(false);
 </script></body></html>

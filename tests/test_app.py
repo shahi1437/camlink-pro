@@ -141,7 +141,7 @@ def test_v11_pages_have_new_features():
     guest = client.get("/join/abc").text
     for marker in ["switchCamera", "toggleTorch", "recording", "setLang", "chat"]:
         assert marker in guest, marker
-    assert client.get("/health").json()["version"] == "1.2.0"
+    assert client.get("/health").json()["version"] == "1.2.1"
 
 def test_default_expiry_is_10_minutes():
     from datetime import datetime
@@ -258,3 +258,35 @@ def test_admin_panel_auth_and_no_passwords():
         os.environ.pop("ADMIN_KEY", None)
     # without ADMIN_KEY configured, panel API is disabled (503), not open
     assert client.get("/api/admin/overview", headers={"X-Admin-Key": "anything"}).status_code == 503
+
+
+def test_admin_easy_owner_login():
+    # v1.2.1: site owner just logs in normally (no key to copy)
+    os.environ.pop("ADMIN_KEY", None)
+    os.environ.pop("ADMIN_EMAIL", None)  # default = owner's Gmail
+    boss = owner_headers("shahidurrahmanshahi706@gmail.com")
+    r = client.get("/api/admin/overview", headers=boss)
+    assert r.status_code == 200, r.text
+    assert any(u["email"] == "shahidurrahmanshahi706@gmail.com" for u in r.json()["users"])
+    # another logged-in user is NOT admin
+    other = owner_headers("someoneelse@test.com")
+    assert client.get("/api/admin/overview", headers=other).status_code == 403
+    # not logged in at all -> 401 with simple instruction
+    assert client.get("/api/admin/overview").status_code == 401
+    # ADMIN_EMAIL env overrides the default
+    os.environ["ADMIN_EMAIL"] = "someoneelse@test.com"
+    try:
+        assert client.get("/api/admin/overview", headers=other).status_code == 200
+        assert client.get("/api/admin/overview", headers=boss).status_code == 403
+    finally:
+        os.environ.pop("ADMIN_EMAIL", None)
+    # ADMIN_KEY fallback still works
+    os.environ["ADMIN_KEY"] = "fallback-key-456"
+    try:
+        assert client.get("/api/admin/overview", headers={"X-Admin-Key": "fallback-key-456"}).status_code == 200
+        assert client.get("/api/admin/overview", headers={"X-Admin-Key": "nope"}).status_code == 401
+    finally:
+        os.environ.pop("ADMIN_KEY", None)
+    # page: auto-uses owner login token, simple Bangla, key collapsed as fallback
+    page = client.get("/admin").text
+    assert "camlink_jwt" in page and "details" in page

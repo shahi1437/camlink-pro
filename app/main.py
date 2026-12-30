@@ -17,7 +17,7 @@ from .models import Owner, LinkSession, SharedFile, SharedContact, LocationPing,
 from .security import hash_password, verify_password, hash_token, new_token, make_jwt, verify_jwt
 from .ratelimit import rate_limit
 
-VERSION = "1.2.0"
+VERSION = "1.2.1"
 BASE_DIR = Path(__file__).resolve().parent.parent
 UPLOAD_DIR = Path(os.environ.get("UPLOAD_DIR", BASE_DIR / "uploads"))
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
@@ -266,15 +266,29 @@ def audit_list(owner: Owner = Depends(current_owner), db: Session = Depends(get_
              "at": r.created_at.isoformat() if r.created_at else None} for r in rows]
 
 
-# ---------- admin panel (site owner only, ADMIN_KEY) ----------
-def require_admin(request: Request, x_admin_key: str = Header(default="")):
+# ---------- admin panel (site owner only: owner login, ADMIN_KEY fallback) ----------
+def require_admin(request: Request, authorization: str = Header(default=""),
+                  x_admin_key: str = Header(default=""), db: Session = Depends(get_db)):
     rate_limit(request, "admin", 20)
+    # Easy way: normal owner login. Only the site owner's email counts.
+    token = authorization.removeprefix("Bearer ").strip()
+    if token:
+        oid = verify_jwt(token)
+        owner = db.get(Owner, oid) if oid else None
+        if owner:
+            admin_email = os.environ.get("ADMIN_EMAIL", "shahidurrahmanshahi706@gmail.com").strip().lower()
+            if owner.email.strip().lower() == admin_email:
+                return True
+            raise HTTPException(403, "এই account admin না / This account is not the site admin")
+    # Fallback: ADMIN_KEY header (unchanged).
     key = os.environ.get("ADMIN_KEY", "")
-    if not key:
-        raise HTTPException(503, "Admin panel not configured: set ADMIN_KEY env var")
-    if not x_admin_key or not hmac.compare_digest(x_admin_key, key):
-        raise HTTPException(401, "Admin key required / সঠিক admin key দিন")
-    return True
+    if x_admin_key:
+        if not key:
+            raise HTTPException(503, "Admin key not configured: set ADMIN_KEY env var")
+        if hmac.compare_digest(x_admin_key, key):
+            return True
+        raise HTTPException(401, "Admin key ভুল / Wrong admin key")
+    raise HTTPException(401, "আগে home page-এ নিজের email দিয়ে login করুন, তারপর এখানে আসুন / Login on the home page first")
 
 @app.get("/api/admin/overview")
 def admin_overview(_admin=Depends(require_admin), db: Session = Depends(get_db)):

@@ -10,6 +10,8 @@ services:
         value: sqlite:///./camlink.db
       - key: CAMLINK_SECRET
         generateValue: true
+      - key: ADMIN_EMAIL
+        value: shahidurrahmanshahi706@gmail.com
       - key: ADMIN_KEY
         sync: false
       - key: TURN_URL
