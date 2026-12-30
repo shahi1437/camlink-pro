@@ -14,10 +14,13 @@ from sqlalchemy.orm import Session
 
 from .db import Base, engine, get_db, SessionLocal
 from .models import Owner, LinkSession, SharedFile, SharedContact, LocationPing, AuditLog, now
-from .security import hash_password, verify_password, hash_token, new_token, make_jwt, verify_jwt, JWT_DAYS
+from .security import (hash_password, verify_password, hash_token, new_token,
+                       make_jwt, verify_jwt, JWT_DAYS, new_otp, hash_otp, verify_otp)
+from .emailcheck import validate_email, FAKE_MSG
+from .mailer import smtp_configured, send_otp_email, otp_test_mode
 from .ratelimit import rate_limit
 
-VERSION = "1.3.0"
+VERSION = "1.4.0"
 BASE_DIR = Path(__file__).resolve().parent.parent
 UPLOAD_DIR = Path(os.environ.get("UPLOAD_DIR", BASE_DIR / "uploads"))
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
@@ -30,9 +33,15 @@ Base.metadata.create_all(bind=engine)
 try:
     from sqlalchemy import inspect as _inspect, text as _text
     _cols = [c["name"] for c in _inspect(engine).get_columns("owners")]
-    if "last_login_at" not in _cols:
-        with engine.begin() as _conn:
-            _conn.execute(_text("ALTER TABLE owners ADD COLUMN last_login_at TIMESTAMP WITH TIME ZONE"))
+    _add = {"last_login_at": "TIMESTAMP WITH TIME ZONE", "email_verified": "BOOLEAN",
+            "otp_hash": "VARCHAR(128)", "otp_expires_at": "TIMESTAMP WITH TIME ZONE",
+            "otp_attempts": "INTEGER", "otp_last_sent_at": "TIMESTAMP WITH TIME ZONE"}
+    with engine.begin() as _conn:
+        for _col, _type in _add.items():
+            if _col not in _cols:
+                _conn.execute(_text(f"ALTER TABLE owners ADD COLUMN {_col} {_type}"))
+        if "email_verified" not in _cols:  # accounts from before OTP stay active
+            _conn.execute(_text("UPDATE owners SET email_verified = TRUE"))
 except Exception:
     pass
 app = FastAPI(title="CamLink Pro", version=VERSION)
@@ -57,6 +66,8 @@ def current_owner(authorization: str = Header(default=""), db: Session = Depends
     owner = db.get(Owner, oid) if oid else None
     if not owner:
         raise HTTPException(401, "Login required / লগইন করুন")
+    if not owner.email_verified:
+        raise HTTPException(403, "আগে email OTP দিয়ে verify করুন / Verify your email with the OTP first")
     return owner
 
 def aware(dt):
@@ -113,6 +124,8 @@ async def broadcast(sid: int, msg: dict, exclude_role: str | None = None):
 # ---------- schemas ----------
 class AuthIn(BaseModel):
     email: str; password: str = Field(min_length=8); display_name: str = ""
+class OtpIn(BaseModel):
+    email: str; otp: str = ""
 class CreateSessionIn(BaseModel):
     title: str = "CamLink session"
     permissions: list[str] = ["camera", "microphone"]
@@ -168,30 +181,128 @@ def ice_servers():
                         "credential": os.environ.get("TURN_CREDENTIAL", "")})
     return {"iceServers": servers}
 
-# ---------- owner auth ----------
+# ---------- owner auth (real email + OTP verification) ----------
+OTP_TTL_MIN, OTP_MAX_ATTEMPTS, OTP_COOLDOWN_SEC = 10, 5, 60
+SMTP_PENDING_MSG = ("OTP mail setup এখনো হয়নি — site owner-কে SMTP setup করতে হবে, "
+                    "তারপর register করা যাবে / OTP email setup is pending")
+
+def _real_email_or_422(raw: str) -> str:
+    try:
+        return validate_email(raw)
+    except ValueError:
+        raise HTTPException(422, FAKE_MSG)
+
+def _auth_ok(owner):
+    return {"token": make_jwt(owner.id), "email": owner.email,
+            "display_name": owner.display_name or "", "expires_in_days": JWT_DAYS}
+
+def _send_otp(db, owner, request) -> dict:
+    """Generate + mail a fresh OTP. Raises 503/502 with Bangla detail.
+    OTP is only ever in the email (or test_otp in OTP_TEST_MODE)."""
+    if not otp_test_mode() and not smtp_configured():
+        raise HTTPException(503, SMTP_PENDING_MSG)
+    otp = new_otp()
+    owner.otp_hash = hash_otp(owner.email, otp)
+    owner.otp_expires_at = now() + timedelta(minutes=OTP_TTL_MIN)
+    owner.otp_attempts = 0
+    owner.otp_last_sent_at = now()
+    db.commit()
+    if not otp_test_mode():
+        try:
+            send_otp_email(owner.email, otp)
+        except Exception:
+            audit(db, "otp_mail_failed", owner_id=owner.id, ip=client_ip(request))
+            raise HTTPException(502, "OTP mail পাঠানো যায়নি — একটু পরে আবার চেষ্টা করুন / Could not send OTP email")
+    audit(db, "otp_sent", owner_id=owner.id, ip=client_ip(request))
+    out = {"otp_required": True, "email": owner.email,
+           "message": f"{owner.email}-এ ৬ সংখ্যার OTP পাঠানো হয়েছে, {OTP_TTL_MIN} মিনিটের মধ্যে দিন",
+           "expires_in_minutes": OTP_TTL_MIN, "resend_cooldown_seconds": OTP_COOLDOWN_SEC}
+    if otp_test_mode():
+        out["test_otp"] = otp
+    return out
+
+def _check_cooldown(owner):
+    if owner.otp_last_sent_at:
+        wait = OTP_COOLDOWN_SEC - (now() - aware(owner.otp_last_sent_at)).total_seconds()
+        if wait > 0:
+            raise HTTPException(429, f"একটু অপেক্ষা করুন, {int(wait)+1} সেকেন্ড পরে আবার OTP পাঠানো যাবে / Please wait before resending OTP")
+
 @app.post("/api/auth/register")
 def register(body: AuthIn, request: Request, db: Session = Depends(get_db)):
     rate_limit(request, "auth", 60)
-    email = body.email.strip().lower()
-    if "@" not in email:
-        raise HTTPException(422, "সঠিক email দিন / Valid email required")
-    if db.query(Owner).filter_by(email=email).first():
+    email = _real_email_or_422(body.email)
+    if not otp_test_mode() and not smtp_configured():
+        raise HTTPException(503, SMTP_PENDING_MSG)  # never fake-send
+    owner = db.query(Owner).filter_by(email=email).first()
+    if owner and owner.email_verified:
         raise HTTPException(409, "এই email দিয়ে আগেই account আছে — Register না, Login বাটনে চাপুন / Email already registered, please login")
-    owner = Owner(email=email, password_hash=hash_password(body.password), display_name=body.display_name[:120], last_login_at=now())
-    db.add(owner); db.commit(); db.refresh(owner)
-    audit(db, "owner_registered", owner_id=owner.id, ip=client_ip(request))
-    return {"token": make_jwt(owner.id), "email": email, "display_name": owner.display_name or "", "expires_in_days": JWT_DAYS}
+    if owner:  # unverified: register again = update password + fresh OTP
+        _check_cooldown(owner)
+        owner.password_hash = hash_password(body.password)
+        if body.display_name.strip():
+            owner.display_name = body.display_name[:120]
+        db.commit()
+    else:
+        owner = Owner(email=email, password_hash=hash_password(body.password),
+                      display_name=body.display_name[:120], email_verified=False)
+        db.add(owner); db.commit(); db.refresh(owner)
+        audit(db, "owner_registered_unverified", owner_id=owner.id, ip=client_ip(request))
+    return _send_otp(db, owner, request)
+
+@app.post("/api/auth/verify-otp")
+def verify_otp_endpoint(body: OtpIn, request: Request, db: Session = Depends(get_db)):
+    rate_limit(request, "auth", 60)
+    email = _real_email_or_422(body.email)
+    owner = db.query(Owner).filter_by(email=email).first()
+    if not owner:
+        raise HTTPException(404, "এই email-এ account নেই — আগে Register করুন / No account for this email")
+    if owner.email_verified:
+        raise HTTPException(409, "Email আগেই verify হয়েছে — Login করুন / Already verified, please login")
+    otp = (body.otp or "").strip()
+    if not re.fullmatch(r"\d{6}", otp):
+        raise HTTPException(422, "৬ সংখ্যার OTP দিন / Enter the 6-digit OTP")
+    if not owner.otp_hash or not owner.otp_expires_at or aware(owner.otp_expires_at) < now():
+        raise HTTPException(410, "OTP-র মেয়াদ শেষ — নতুন OTP পাঠান / OTP expired, resend a new one")
+    if (owner.otp_attempts or 0) >= OTP_MAX_ATTEMPTS:
+        raise HTTPException(429, "অনেকবার ভুল OTP হয়েছে — নতুন OTP পাঠান / Too many wrong attempts, resend OTP")
+    if not verify_otp(email, otp, owner.otp_hash):
+        owner.otp_attempts = (owner.otp_attempts or 0) + 1; db.commit()
+        left = OTP_MAX_ATTEMPTS - owner.otp_attempts
+        audit(db, "otp_wrong", owner_id=owner.id, ip=client_ip(request))
+        raise HTTPException(401, f"OTP ভুল — আর {left} বার চেষ্টা করা যাবে / Wrong OTP, {left} attempts left")
+    owner.email_verified = True
+    owner.otp_hash = None; owner.otp_expires_at = None; owner.otp_attempts = 0
+    owner.last_login_at = now(); db.commit()
+    audit(db, "owner_email_verified", owner_id=owner.id, ip=client_ip(request))
+    return _auth_ok(owner)
+
+@app.post("/api/auth/resend-otp")
+def resend_otp(body: OtpIn, request: Request, db: Session = Depends(get_db)):
+    rate_limit(request, "auth", 60)
+    email = _real_email_or_422(body.email)
+    owner = db.query(Owner).filter_by(email=email).first()
+    if not owner:
+        raise HTTPException(404, "এই email-এ account নেই — আগে Register করুন / No account for this email")
+    if owner.email_verified:
+        raise HTTPException(409, "Email আগেই verify হয়েছে — Login করুন / Already verified, please login")
+    _check_cooldown(owner)
+    return _send_otp(db, owner, request)
 
 @app.post("/api/auth/login")
 def login(body: AuthIn, request: Request, db: Session = Depends(get_db)):
     rate_limit(request, "auth", 60)
-    owner = db.query(Owner).filter_by(email=body.email.strip().lower()).first()
+    email = _real_email_or_422(body.email)
+    owner = db.query(Owner).filter_by(email=email).first()
     if not owner or not verify_password(body.password, owner.password_hash):
         audit(db, "login_failed", owner_id=owner.id if owner else None, ip=client_ip(request))
         raise HTTPException(401, "Email বা password ভুল। আগে register না করে থাকলে আগে Register করুন / Wrong email or password")
+    if not owner.email_verified:
+        return JSONResponse(status_code=403, content={
+            "detail": "আগে email-এ পাঠানো OTP দিয়ে verify করুন / Verify your email with the OTP first",
+            "otp_required": True, "email": owner.email})
     owner.last_login_at = now(); db.commit()
     audit(db, "owner_login", owner_id=owner.id, ip=client_ip(request))
-    return {"token": make_jwt(owner.id), "email": owner.email, "display_name": owner.display_name or "", "expires_in_days": JWT_DAYS}
+    return _auth_ok(owner)
 
 @app.get("/api/me")
 def me(owner: Owner = Depends(current_owner)):
@@ -324,6 +435,7 @@ def admin_overview(_admin=Depends(require_admin), db: Session = Depends(get_db))
         "id": o.id, "name": o.display_name or "", "email": o.email,
         "registered_at": o.created_at.isoformat() if o.created_at else None,
         "last_login_at": o.last_login_at.isoformat() if o.last_login_at else None,
+        "email_verified": bool(o.email_verified),
         "sessions": sess_counts.get(o.id, 0),
         "active_sessions": active_counts.get(o.id, 0),
         "last_session_at": last_sess[o.id].isoformat() if last_sess.get(o.id) else None,

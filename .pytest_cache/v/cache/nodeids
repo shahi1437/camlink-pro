@@ -15,6 +15,9 @@
   "tests/test_app.py::test_v11_pages_have_new_features",
   "tests/test_app.py::test_v122_login_admin_loading_fixes",
   "tests/test_app.py::test_v130_persistent_login",
+  "tests/test_app.py::test_v140_fake_email_blocked",
+  "tests/test_app.py::test_v140_otp_expiry_attempts_and_smtp_pending",
+  "tests/test_app.py::test_v140_otp_verification_flow",
   "tests/test_app.py::test_websocket_chat_and_recording_indicator_and_guest_joined",
   "tests/test_app.py::test_websocket_rejects_bad_token",
   "tests/test_app.py::test_websocket_signaling_and_stop"

@@ -2,6 +2,8 @@ import os, tempfile
 os.environ["DATABASE_URL"] = f"sqlite:///{tempfile.mkdtemp()}/test.db"
 os.environ["UPLOAD_DIR"] = tempfile.mkdtemp()
 os.environ["CAMLINK_SECRET"] = "test-secret"
+os.environ["OTP_TEST_MODE"] = "1"  # OTP returned as test_otp, no real mail
+os.environ["EMAIL_DNS_CHECK"] = "0"  # no network DNS in tests
 
 from fastapi.testclient import TestClient
 from app.main import app
@@ -9,10 +11,12 @@ from app.security import hash_password, verify_password, hash_token, make_jwt, v
 
 client = TestClient(app)
 
-def owner_headers(email="owner@test.com"):
+def owner_headers(email="owner@gmail.com"):
     r = client.post("/api/auth/register", json={"email": email, "password": "password123", "display_name": "Shahidur"})
-    if r.status_code == 409:
+    if r.status_code == 409:  # already verified earlier in the suite
         r = client.post("/api/auth/login", json={"email": email, "password": "password123"})
+    elif r.json().get("otp_required"):  # register -> OTP -> verify
+        r = client.post("/api/auth/verify-otp", json={"email": email, "otp": r.json()["test_otp"]})
     assert r.status_code == 200, r.text
     return {"Authorization": "Bearer " + r.json()["token"]}
 
@@ -35,19 +39,19 @@ def test_password_and_jwt_and_token_hash():
     assert hash_token("abc") != "abc" and len(hash_token("abc")) == 64
 
 def test_register_login_wrong_password():
-    h = owner_headers("a@test.com")
+    h = owner_headers("a@gmail.com")
     assert h["Authorization"].startswith("Bearer ")
-    r = client.post("/api/auth/login", json={"email": "a@test.com", "password": "wrongpass"})
+    r = client.post("/api/auth/login", json={"email": "a@gmail.com", "password": "wrongpass"})
     assert r.status_code == 401
 
 def test_session_requires_auth_and_valid_perms():
     assert client.post("/api/sessions", json={"permissions": ["camera"]}).status_code == 401
-    h = owner_headers("b@test.com")
+    h = owner_headers("b@gmail.com")
     r = client.post("/api/sessions", headers=h, json={"permissions": ["sms", "passwords"]})
     assert r.status_code == 422  # covert/impossible features are not offered
 
 def test_consent_flow_and_no_access_before_consent():
-    h = owner_headers("c@test.com")
+    h = owner_headers("c@gmail.com")
     s = make_session(h)
     token = s["guest_token"]
     info = client.get(f"/api/guest/{token}").json()
@@ -83,11 +87,11 @@ def test_file_contacts_and_owner_download():
     dl = client.get(f"/api/sessions/{s['id']}/files/{fid}", headers=h)
     assert dl.status_code == 200 and dl.content == b"fakejpg"
     # other owner cannot download
-    h2 = owner_headers("other@test.com")
+    h2 = owner_headers("other@gmail.com")
     assert client.get(f"/api/sessions/{s['id']}/files/{fid}", headers=h2).status_code == 403
 
 def test_permission_toggle_and_guest_stop_instant():
-    h = owner_headers("d@test.com"); s = make_session(h); token = s["guest_token"]
+    h = owner_headers("d@gmail.com"); s = make_session(h); token = s["guest_token"]
     client.post(f"/api/guest/{token}/consent", json={"granted_permissions": ["camera", "location"]})
     r = client.post(f"/api/guest/{token}/permissions", json={"granted_permissions": ["camera"]})
     assert r.json()["granted_permissions"] == ["camera"]
@@ -96,7 +100,7 @@ def test_permission_toggle_and_guest_stop_instant():
     assert client.get(f"/api/guest/{token}").status_code == 410
 
 def test_revoke_history_audit_qr_ice():
-    h = owner_headers("e@test.com"); s = make_session(h)
+    h = owner_headers("e@gmail.com"); s = make_session(h)
     assert client.get("/api/ice-servers").json()["iceServers"]
     qr = client.get(f"/api/sessions/{s['id']}/qr.svg", headers=h, params={"url": s["invite_url"]})
     assert qr.status_code == 200 and b"<svg" in qr.content
@@ -108,7 +112,7 @@ def test_revoke_history_audit_qr_ice():
     assert any(a["event"] == "session_revoked" for a in audit)
 
 def test_websocket_signaling_and_stop():
-    h = owner_headers("f@test.com"); s = make_session(h); token = s["guest_token"]
+    h = owner_headers("f@gmail.com"); s = make_session(h); token = s["guest_token"]
     client.post(f"/api/guest/{token}/consent", json={"granted_permissions": ["camera"]})
     jwt = h["Authorization"].split()[1]
     with client.websocket_connect(f"/ws/{s['id']}?role=owner&token={jwt}") as owner_ws:
@@ -125,7 +129,7 @@ def test_websocket_signaling_and_stop():
     assert detail["status"] == "stopped"
 
 def test_websocket_rejects_bad_token():
-    h = owner_headers("g@test.com"); s = make_session(h)
+    h = owner_headers("g@gmail.com"); s = make_session(h)
     try:
         with client.websocket_connect(f"/ws/{s['id']}?role=guest&token=wrong") as ws:
             ws.receive_json()
@@ -141,11 +145,11 @@ def test_v11_pages_have_new_features():
     guest = client.get("/join/abc").text
     for marker in ["switchCamera", "toggleTorch", "recording", "setLang", "chat"]:
         assert marker in guest, marker
-    assert client.get("/health").json()["version"] == "1.3.0"
+    assert client.get("/health").json()["version"] == "1.4.0"
 
 def test_default_expiry_is_10_minutes():
     from datetime import datetime
-    h = owner_headers("expiry@test.com")
+    h = owner_headers("expiry@gmail.com")
     r = client.post("/api/sessions", headers=h, json={"title": "T", "permissions": ["camera"]})
     assert r.status_code == 200, r.text
     d = r.json()
@@ -157,7 +161,7 @@ def test_default_expiry_is_10_minutes():
     assert 29 * 60 <= delta <= 31 * 60
 
 def test_websocket_chat_and_recording_indicator_and_guest_joined():
-    h = owner_headers("chat@test.com"); s = make_session(h); token = s["guest_token"]
+    h = owner_headers("chat@gmail.com"); s = make_session(h); token = s["guest_token"]
     jwt = h["Authorization"].split()[1]
     with client.websocket_connect(f"/ws/{s['id']}?role=owner&token={jwt}") as owner_ws:
         assert owner_ws.receive_json()["type"] == "status"
@@ -204,7 +208,7 @@ def test_v112_id_conflicts_and_autoplay_and_expiry():
     from app.main import SessionLocal
     from app.models import LinkSession, now
     from datetime import timedelta
-    h = owner_headers("expiry2@test.com"); s = make_session(h); token = s["guest_token"]
+    h = owner_headers("expiry2@gmail.com"); s = make_session(h); token = s["guest_token"]
     client.post(f"/api/guest/{token}/consent", json={"granted_permissions": ["camera"]})
     db = SessionLocal(); row = db.get(LinkSession, s["id"])
     row.expires_at = now() - timedelta(minutes=1); db.commit(); db.close()
@@ -224,7 +228,7 @@ def test_admin_panel_auth_and_no_passwords():
     import json as _json
     os.environ["ADMIN_KEY"] = "test-admin-key-123"
     try:
-        h = owner_headers("admincheck@test.com")
+        h = owner_headers("admincheck@gmail.com")
         s = make_session(h)
         # page loads and states passwords are never shown
         page = client.get("/admin")
@@ -238,7 +242,7 @@ def test_admin_panel_auth_and_no_passwords():
         assert r.status_code == 200, r.text
         d = r.json()
         assert d["total_users"] >= 1 and d["total_sessions"] >= 1
-        me = [u for u in d["users"] if u["email"] == "admincheck@test.com"]
+        me = [u for u in d["users"] if u["email"] == "admincheck@gmail.com"]
         assert me and me[0]["name"] == "Shahidur" and me[0]["sessions"] >= 1
         assert me[0]["registered_at"] and me[0]["last_login_at"]
         assert any(x["id"] == s["id"] for x in d["recent_sessions"])
@@ -248,12 +252,12 @@ def test_admin_panel_auth_and_no_passwords():
         assert "password_hash" not in blob and "password123" not in blob
         from app.main import SessionLocal
         from app.models import Owner
-        db = SessionLocal(); row = db.query(Owner).filter_by(email="admincheck@test.com").first()
+        db = SessionLocal(); row = db.query(Owner).filter_by(email="admincheck@gmail.com").first()
         assert row.password_hash.lower() not in blob
         assert row.last_login_at is not None
         db.close()
         # login updates last_login_at
-        assert client.post("/api/auth/login", json={"email": "admincheck@test.com", "password": "password123"}).status_code == 200
+        assert client.post("/api/auth/login", json={"email": "admincheck@gmail.com", "password": "password123"}).status_code == 200
     finally:
         os.environ.pop("ADMIN_KEY", None)
     # without ADMIN_KEY configured, panel API is disabled (503), not open
@@ -269,12 +273,12 @@ def test_admin_easy_owner_login():
     assert r.status_code == 200, r.text
     assert any(u["email"] == "shahidurrahmanshahi706@gmail.com" for u in r.json()["users"])
     # another logged-in user is NOT admin
-    other = owner_headers("someoneelse@test.com")
+    other = owner_headers("someoneelse@gmail.com")
     assert client.get("/api/admin/overview", headers=other).status_code == 403
     # not logged in at all -> 401 with simple instruction
     assert client.get("/api/admin/overview").status_code == 401
     # ADMIN_EMAIL env overrides the default
-    os.environ["ADMIN_EMAIL"] = "someoneelse@test.com"
+    os.environ["ADMIN_EMAIL"] = "someoneelse@gmail.com"
     try:
         assert client.get("/api/admin/overview", headers=other).status_code == 200
         assert client.get("/api/admin/overview", headers=boss).status_code == 403
@@ -303,13 +307,13 @@ def test_v122_login_admin_loading_fixes():
     assert "AbortController" in admin and "shahidurrahmanshahi706@gmail.com" in admin
     assert "removeItem" in admin  # stale/wrong-account token can be cleared
     # Bangla, actionable auth errors; email case-insensitive
-    r = client.post("/api/auth/register", json={"email": "Case@Test.com", "password": "password123"})
-    assert r.status_code == 200 and r.json()["email"] == "case@test.com"
-    r = client.post("/api/auth/register", json={"email": "CASE@test.com", "password": "password123"})
+    h_case = owner_headers("Case@Gmail.com")  # register+OTP, email lower-cased
+    assert client.get("/api/me", headers=h_case).json()["email"] == "case@gmail.com"
+    r = client.post("/api/auth/register", json={"email": "CASE@gmail.com", "password": "password123"})
     assert r.status_code == 409 and "Login" in r.json()["detail"]
-    r = client.post("/api/auth/login", json={"email": "case@test.com", "password": "wrongpass1"})
+    r = client.post("/api/auth/login", json={"email": "case@gmail.com", "password": "wrongpass1"})
     assert r.status_code == 401 and "password" in r.json()["detail"]
-    assert client.post("/api/auth/login", json={"email": "Case@Test.com", "password": "password123"}).status_code == 200
+    assert client.post("/api/auth/login", json={"email": "Case@Gmail.com", "password": "password123"}).status_code == 200
 
 def test_v130_persistent_login():
     import base64, json, time
@@ -319,12 +323,12 @@ def test_v130_persistent_login():
     assert 29 * 86400 < payload["exp"] - time.time() <= 30 * 86400
     # /api/me session check
     assert client.get("/api/me").status_code == 401
-    h = owner_headers("persist@test.com")
+    h = owner_headers("persist@gmail.com")
     r = client.get("/api/me", headers=h)
-    assert r.status_code == 200 and r.json()["email"] == "persist@test.com"
+    assert r.status_code == 200 and r.json()["email"] == "persist@gmail.com"
     assert r.json()["display_name"] == "Shahidur"
     # auth response advertises 30-day login + display name for prefill
-    r = client.post("/api/auth/login", json={"email": "persist@test.com", "password": "password123"})
+    r = client.post("/api/auth/login", json={"email": "persist@gmail.com", "password": "password123"})
     assert r.json()["expires_in_days"] == 30 and r.json()["display_name"] == "Shahidur"
     # PWA manifest + icon
     m = client.get("/manifest.webmanifest")
@@ -345,3 +349,110 @@ def test_v130_persistent_login():
     admin = client.get("/admin").text
     assert 'rel="manifest"' in admin and "Login save আছে" in admin
     assert "only 401 above clears it" in admin
+
+def test_v140_fake_email_blocked():
+    from app.ratelimit import _hits; _hits.clear()  # suite shares one IP bucket
+    fakes = ["x@mailinator.com", "x@tempmail.com", "x@sub.guerrillamail.com",
+             "x@10minutemail.com", "x@yopmail.com", "x@throwawaymail.com",
+             "x@example.com", "x@test.com", "x@domain.com", "x@foo.test",
+             "test@gmail.com", "fake123@gmail.com", "asdf@gmail.com",
+             "qwerty@gmail.com", "abc123@gmail.com", "aaaa@gmail.com",
+             "not-an-email", "a@b", "a@@gmail.com", "a@gmail", ".a@gmail.com",
+             "a..b@gmail.com", "a@gmail.c", "x@newtempmail99.com"]
+    for email in fakes:
+        r = client.post("/api/auth/register", json={"email": email, "password": "password123"})
+        assert r.status_code == 422 and "আসল email দাও" in r.json()["detail"], (email, r.text)
+        r = client.post("/api/auth/login", json={"email": email, "password": "password123"})
+        assert r.status_code == 422 and "আসল email দাও" in r.json()["detail"], (email, r.text)
+    # real-looking emails are NOT blocked (incl. owner's + university)
+    for email in ["rahim.uddin@gmail.com", "shahi2305341437@diu.edu.bd"]:
+        r = client.post("/api/auth/register", json={"email": email, "password": "password123"})
+        assert r.status_code == 200 and r.json()["otp_required"], (email, r.text)
+    # MX check logic: no-MX domain blocked, MX domain passes (mocked DNS)
+    from app import emailcheck
+    orig = emailcheck._mx_ok
+    try:
+        emailcheck._mx_ok = lambda d: False
+        try:
+            emailcheck.validate_email("someone@no-mail-server-xyz.com", dns_check=True)
+            assert False, "no-MX domain must be blocked"
+        except ValueError:
+            pass
+        emailcheck._mx_ok = lambda d: True
+        assert emailcheck.validate_email("someone@real-company.com", dns_check=True)
+    finally:
+        emailcheck._mx_ok = orig
+    # client-side quick check present
+    owner = client.get("/").text
+    assert "fakeEmail" in owner and "আসল email দাও" in owner and "mailinator" in owner
+
+def test_v140_otp_verification_flow():
+    from app.ratelimit import _hits; _hits.clear()  # suite shares one IP bucket
+    email = "otpuser@gmail.com"
+    r = client.post("/api/auth/register", json={"email": email, "password": "password123", "display_name": "OTP User"})
+    assert r.status_code == 200, r.text
+    d = r.json()
+    assert d["otp_required"] is True and len(d["test_otp"]) == 6 and d["test_otp"].isdigit()
+    assert "token" not in d  # inactive until verified
+    otp = d["test_otp"]
+    # login blocked until verified, with resend option flag
+    r = client.post("/api/auth/login", json={"email": email, "password": "password123"})
+    assert r.status_code == 403 and r.json()["otp_required"] is True
+    # resend inside cooldown -> 429
+    assert client.post("/api/auth/resend-otp", json={"email": email}).status_code == 429
+    # wrong OTP counts attempts
+    wrong = "000000" if otp != "000000" else "111111"
+    r = client.post("/api/auth/verify-otp", json={"email": email, "otp": wrong})
+    assert r.status_code == 401 and "OTP ভুল" in r.json()["detail"]
+    # OTP stored hashed, never plain
+    from app.main import SessionLocal
+    from app.models import Owner
+    db = SessionLocal(); row = db.query(Owner).filter_by(email=email).first()
+    assert row.otp_hash and otp not in row.otp_hash and not row.email_verified
+    db.close()
+    # correct OTP -> verified + token, login now works
+    r = client.post("/api/auth/verify-otp", json={"email": email, "otp": otp})
+    assert r.status_code == 200 and r.json()["token"], r.text
+    assert client.post("/api/auth/login", json={"email": email, "password": "password123"}).status_code == 200
+    # verify again / resend after verified -> 409
+    assert client.post("/api/auth/verify-otp", json={"email": email, "otp": otp}).status_code == 409
+    assert client.post("/api/auth/resend-otp", json={"email": email}).status_code == 409
+    # UI: OTP step present, simple Bangla
+    owner = client.get("/").text
+    for marker in ["otpCard", "otpInput", "verifyOtp", "resendOtp", "one-time-code", "OTP"]:
+        assert marker in owner, marker
+
+def test_v140_otp_expiry_attempts_and_smtp_pending():
+    from app.ratelimit import _hits; _hits.clear()  # suite shares one IP bucket
+    from datetime import timedelta
+    from app.main import SessionLocal
+    from app.models import Owner, now
+    # expired OTP -> 410
+    email = "otpexpire@gmail.com"
+    r = client.post("/api/auth/register", json={"email": email, "password": "password123"})
+    otp = r.json()["test_otp"]
+    db = SessionLocal(); row = db.query(Owner).filter_by(email=email).first()
+    row.otp_expires_at = now() - timedelta(minutes=1); db.commit(); db.close()
+    assert client.post("/api/auth/verify-otp", json={"email": email, "otp": otp}).status_code == 410
+    # max 5 attempts: after 5 wrong, even correct OTP is refused
+    email2 = "otpmax@gmail.com"
+    r = client.post("/api/auth/register", json={"email": email2, "password": "password123"})
+    otp2 = r.json()["test_otp"]
+    wrong = "000000" if otp2 != "000000" else "111111"
+    for _ in range(5):
+        assert client.post("/api/auth/verify-otp", json={"email": email2, "otp": wrong}).status_code == 401
+    assert client.post("/api/auth/verify-otp", json={"email": email2, "otp": otp2}).status_code == 429
+    # SMTP not configured + no test mode -> clear Bangla 503, no fake send, no OTP leaked
+    saved = {k: os.environ.pop(k, None) for k in
+             ["OTP_TEST_MODE", "SMTP_HOST", "SMTP_USER", "SMTP_PASS"]}
+    try:
+        r = client.post("/api/auth/register", json={"email": "nosmtp@gmail.com", "password": "password123"})
+        assert r.status_code == 503 and "OTP mail setup এখনো হয়নি" in r.json()["detail"], r.text
+        assert "test_otp" not in r.text
+        db = SessionLocal()
+        assert db.query(Owner).filter_by(email="nosmtp@gmail.com").first() is None
+        db.close()
+    finally:
+        for k, v in saved.items():
+            if v is not None:
+                os.environ[k] = v

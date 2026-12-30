@@ -1,4 +1,4 @@
-# CamLink Pro v1.3.0
+# CamLink Pro v1.4.0
 
 Consent-first invite-link sharing: owner একটা link/QR পাঠায়, guest (Android Chrome / iPhone Safari)
 নিজে দেখে Allow করলেই শুধু camera, microphone, location, screen, বেছে দেওয়া file/contact share হয়।
@@ -141,3 +141,29 @@ database and all registered accounts**, so the saved token then gets a real
 create project → copy connection string → set Render env `DATABASE_URL` to
 `postgresql://...` → redeploy; no card needed on Neon's free tier). The app
 already supports Postgres via SQLAlchemy — no code change required.
+
+## v1.4.0 — Real email only + email OTP verification
+
+- **Fake email blocked** at register AND login (server-side, owner page
+  mirrors a quick check): strict format, disposable domains
+  (tempmail/guerrillamail/mailinator/10minutemail/yopmail/throwaway/…),
+  fake domains (example.com/test.com/…), blocked TLDs (.test/.invalid/…),
+  obviously fake local parts (test/fake/asdf/qwerty/abc123/aaaa…), and a
+  DNS MX check for unknown domains (dnspython, socket fallback;
+  fail-open on DNS timeout, fail-closed on NXDOMAIN/no-MX;
+  `EMAIL_DNS_CHECK=0` disables). Error: "আসল email দাও".
+- **Email OTP**: register sends a 6-digit OTP by email (SMTP env below).
+  OTP is stored only as a keyed HMAC hash, expires in **10 minutes**,
+  max **5 attempts**, resend cooldown **60 seconds**
+  (`POST /api/auth/verify-otp`, `POST /api/auth/resend-otp`).
+  Account is **inactive until verified**; login before verification
+  returns 403 with `otp_required` and the UI shows the OTP step +
+  resend button (simple Bangla).
+- **SMTP setup (required for registration)**: Render → camlink-pro →
+  Environment → set `SMTP_HOST=smtp.gmail.com`, `SMTP_PORT=587`,
+  `SMTP_USER=<your gmail>`, `SMTP_PASS=<Gmail App Password>`,
+  `SMTP_FROM=<your gmail>` → Save (redeploys). Until then register
+  returns a clear Bangla 503 "OTP mail setup এখনো হয়নি" — no fake send,
+  OTP never appears in any API response. `OTP_TEST_MODE=1` exists only
+  for automated tests (returns `test_otp`); **never set it in production**.
+- Existing accounts from before OTP stay verified (migration).

@@ -21,6 +21,17 @@ def hash_token(token: str) -> str:
 def new_token() -> str:
     return secrets.token_urlsafe(32)
 
+def new_otp() -> str:
+    return f"{secrets.randbelow(1_000_000):06d}"
+
+def hash_otp(email: str, otp: str) -> str:
+    # keyed HMAC: a leaked DB alone cannot brute-force the 6-digit code
+    return hmac.new(SECRET.encode(), f"otp:{email.strip().lower()}:{otp}".encode(),
+                    hashlib.sha256).hexdigest()
+
+def verify_otp(email: str, otp: str, stored_hash: str) -> bool:
+    return bool(stored_hash) and hmac.compare_digest(hash_otp(email, otp), stored_hash)
+
 def _b64u(b: bytes) -> str:
     return base64.urlsafe_b64encode(b).rstrip(b"=").decode()
 

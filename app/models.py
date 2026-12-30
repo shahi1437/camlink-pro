@@ -13,6 +13,12 @@ class Owner(Base):
     display_name = Column(String(120), default="")
     created_at = Column(DateTime(timezone=True), default=now)
     last_login_at = Column(DateTime(timezone=True), nullable=True)
+    # email OTP verification: account inactive until verified
+    email_verified = Column(Boolean, default=False)
+    otp_hash = Column(String(128), nullable=True)  # HMAC hash, never plain OTP
+    otp_expires_at = Column(DateTime(timezone=True), nullable=True)
+    otp_attempts = Column(Integer, default=0)
+    otp_last_sent_at = Column(DateTime(timezone=True), nullable=True)
 
 class LinkSession(Base):
     __tablename__ = "link_sessions"
