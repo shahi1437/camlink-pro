@@ -1,4 +1,4 @@
-# CamLink Pro v1.0.0
+# CamLink Pro v1.1.0
 
 Consent-first invite-link sharing: owner একটা link/QR পাঠায়, guest (Android Chrome / iPhone Safari)
 নিজে দেখে Allow করলেই শুধু camera, microphone, location, screen, বেছে দেওয়া file/contact share হয়।
@@ -22,6 +22,16 @@ Guest যেকোনো সময় বড় লাল বাটনে সব
 - TURN server config (env) + coturn docker-compose profile
 - HTTPS: Caddy reverse proxy (auto Let's Encrypt) docker-compose-এ
 - Visible ● LIVE indicator guest ও owner দুই পাশেই
+
+## v1.1.0 নতুন / What's new
+- সুন্দর app-এর মতো design (owner + guest), বাংলা/English toggle (মনে রাখে)
+- Video recording: owner consented session record করে download করতে পারে (MediaRecorder,
+  webm/mp4); record চালু হলে guest-এর screen-এ ⏺ REC দেখা যায় — গোপনে record হয় না
+- In-call chat (WebSocket, দুই পাশেই)
+- Guest: সামনে/পিছনে camera বদলানো + torch/flash (browser/camera support করলে)
+- Location OpenStreetMap embed map-এ owner dashboard-এ + বড় map link
+- Invite expiry বেছে নেওয়া যায় (10/30/60/180/1440 মিনিট, default 10)
+- Guest join করলে owner-এর browser notification + শব্দ (permission দিলে)
 
 ## যা কখনোই হবে না / Never
 Browser link দিয়ে পাওয়া যায় না, এই app-এও নেই:
@@ -71,6 +81,6 @@ Firewall-এ UDP 3478 ও 49152–49200 খুলতে হবে। coturn free
 - আসল Android ফোন + iPhone Safari দিয়ে এই environment-এ test করা হয়নি — code ও automated
   test আছে, real-device test আপনার server-এ deploy করে করতে হবে।
 - iPhone Safari: screen share ও Contact Picker সাধারণত নেই; camera/mic/location/file হয়।
-- Internet-এ live deployment এখান থেকে করা হয়নি (server/credentials নেই) — উপরের Docker
-  package দিয়ে আপনি deploy করতে পারবেন।
+- Live: https://camlink-pro.onrender.com (Render free plan — কিছুক্ষণ না চালালে ঘুমিয়ে যায়,
+  প্রথম খুলতে ~১ মিনিট লাগতে পারে; SQLite data redeploy/restart-এ reset হতে পারে)।
 - সব free/open-source, কোনো paid API/card লাগে না। Server/domain আপনার নিজের খরচ হতে পারে।

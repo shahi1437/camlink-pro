@@ -1,74 +1,198 @@
 <!doctype html><html lang="bn"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0b1026">
 <title>CamLink Pro — Owner Dashboard</title>
-<style>body{font-family:system-ui;margin:0;background:#0f172a;color:#e2e8f0}main{max-width:900px;margin:auto;padding:16px}
-.card{background:#1e293b;border-radius:14px;padding:16px;margin:12px 0}button{background:#2563eb;color:#fff;border:0;padding:12px 18px;border-radius:10px;font-size:16px;cursor:pointer}
-button.red{background:#dc2626}input{padding:10px;border-radius:8px;border:1px solid #475569;width:100%;margin:6px 0;box-sizing:border-box}
-video{width:100%;background:#000;border-radius:12px;aspect-ratio:16/9}.live{color:#f87171;font-weight:800}
-label{display:block;margin:6px 0}a{color:#93c5fd;word-break:break-all}small{color:#94a3b8}</style></head><body><main>
-<h1>CamLink Pro</h1><p>Invite link পাঠান। Guest নিজে Allow না করলে camera/mic/location কিছুই চালু হবে না।</p>
-<div class="card" id="authCard"><h2>Owner Login / Register</h2>
-<input id="name" placeholder="আপনার নাম (guest দেখতে পাবে)">
-<input id="email" type="email" placeholder="Email"><input id="password" type="password" placeholder="Password (কমপক্ষে ৮ অক্ষর)">
-<button onclick="auth('register')">Register</button> <button onclick="auth('login')">Login</button>
+<style>
+*{box-sizing:border-box}body{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;margin:0;min-height:100vh;color:#eef2ff;
+background:radial-gradient(900px 500px at 15% -10%,#7c3aed66,transparent),radial-gradient(800px 500px at 110% 10%,#0891b266,transparent),linear-gradient(160deg,#0b1026,#111a3a 55%,#0b1026)}
+main{max-width:920px;margin:auto;padding:20px 16px 48px}
+header{display:flex;align-items:center;gap:12px;flex-wrap:wrap}h1{font-size:32px;margin:8px 0;letter-spacing:-.5px}
+.logo{font-size:34px;background:linear-gradient(135deg,#7c3aed,#06b6d4);border-radius:16px;padding:8px 12px;box-shadow:0 8px 24px #7c3aed55}
+.sub{color:#a5b4fc;margin:4px 0 16px}.spacer{flex:1}
+.card{background:#ffffff14;border:1px solid #ffffff26;border-radius:20px;padding:18px;margin:14px 0;backdrop-filter:blur(10px);box-shadow:0 12px 32px #0006}
+h2{margin:4px 0 12px;font-size:20px}
+button{background:linear-gradient(135deg,#7c3aed,#2563eb);color:#fff;border:0;padding:13px 18px;border-radius:14px;font-size:16px;font-weight:600;cursor:pointer;margin:4px 4px 4px 0;transition:transform .1s,opacity .2s}
+button:active{transform:scale(.97)}button.red{background:linear-gradient(135deg,#dc2626,#991b1b)}
+button.ghost{background:#ffffff1f;border:1px solid #ffffff33}button:disabled{opacity:.45;cursor:not-allowed}
+input,select{padding:12px;border-radius:12px;border:1px solid #ffffff33;background:#0b102680;color:#fff;width:100%;margin:6px 0;font-size:16px}
+input[type=checkbox]{width:auto;accent-color:#7c3aed;transform:scale(1.25);margin-right:8px}
+video{width:100%;background:#000;border-radius:16px;aspect-ratio:16/9;object-fit:cover}
+.live{background:#dc2626;color:#fff;font-weight:800;padding:4px 12px;border-radius:999px;animation:pulse 1.4s infinite}
+.rec{background:#7f1d1d;color:#fecaca;font-weight:800;padding:4px 12px;border-radius:999px}
+@keyframes pulse{50%{opacity:.55}}
+label{display:block;margin:8px 0}a{color:#7dd3fc;word-break:break-all}small{color:#a5b4fc}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.row>*{flex:1}.row>button{flex:0 1 auto}
+#chatBox{max-height:240px;overflow:auto;display:flex;flex-direction:column;gap:6px;margin:10px 0}
+.msg{padding:9px 13px;border-radius:16px;max-width:82%;word-break:break-word}
+.msg.me{align-self:flex-end;background:linear-gradient(135deg,#7c3aed,#2563eb)}
+.msg.them{align-self:flex-start;background:#ffffff22}
+iframe.map{width:100%;height:280px;border:0;border-radius:16px;background:#1e293b}
+.hist{border-top:1px solid #ffffff1f;padding:10px 0}
+#qr{background:#fff;padding:8px;border-radius:12px;max-width:220px}
+.lang button{padding:8px 14px;border-radius:999px}
+</style></head><body><main>
+<header><div class="logo">📹</div><div><h1>CamLink Pro</h1><p class="sub" data-i18n="tagline"></p></div>
+<div class="spacer"></div><div class="lang"><button class="ghost" onclick="setLang('bn')">বাংলা</button><button class="ghost" onclick="setLang('en')">English</button></div></header>
+
+<div class="card" id="authCard"><h2 data-i18n="authTitle"></h2>
+<input id="name" data-i18n-ph="namePh"><input id="email" type="email" placeholder="Email">
+<input id="password" type="password" data-i18n-ph="passPh">
+<button onclick="auth('register')" data-i18n="register"></button><button onclick="auth('login')" data-i18n="login"></button>
 <p id="authMsg"></p></div>
-<div class="card" id="createCard" hidden><h2>নতুন Invite Link</h2>
+
+<div class="card" id="createCard" hidden><h2 data-i18n="newInvite"></h2>
 <input id="title" value="CamLink session"><div id="perms"></div>
-<label>মেয়াদ (মিনিট) <input id="expiry" type="number" value="60" min="5" max="1440"></label>
-<button onclick="createSession()">Invite Link + QR বানান</button>
-<p id="invite"></p><img id="qr" alt="QR code" style="background:#fff;padding:8px;border-radius:8px;max-width:220px" hidden></div>
-<div class="card" id="liveCard" hidden><h2><span class="live" id="liveBadge" hidden>● LIVE</span> Viewer</h2>
+<label><span data-i18n="expiry"></span>
+<select id="expiry"><option value="10" selected>10</option><option value="30">30</option><option value="60">60</option><option value="180">180</option><option value="1440">1440</option></select></label>
+<button onclick="createSession()" data-i18n="makeInvite"></button>
+<button class="ghost" id="notifBtn" onclick="enableNotifications()" data-i18n="notifBtn"></button>
+<p id="invite"></p><div class="row"><img id="qr" alt="QR code" hidden></div></div>
+
+<div class="card" id="liveCard" hidden><h2><span class="live" id="liveBadge" hidden>● LIVE</span>
+<span class="rec" id="recBadge" hidden>⏺ REC</span> <span data-i18n="viewer"></span></h2>
 <video id="remote" autoplay playsinline controls></video>
-<p id="status">Guest-এর অপেক্ষা…</p><p id="shared"></p>
-<button class="red" onclick="stopSession()">⏹ Session বন্ধ করুন</button>
-<button onclick="loadSessions()">History Refresh</button></div>
-<div class="card"><h2>Session History</h2><div id="history">Login করলে দেখা যাবে</div></div>
-<div class="card"><h2>Audit Log</h2><div id="audit"></div></div>
+<p id="status"></p><p id="shared"></p>
+<div class="row">
+<button id="recBtn" onclick="toggleRecord()" data-i18n="record"></button>
+<button class="red" onclick="stopSession()" data-i18n="stop"></button>
+<button class="ghost" onclick="loadSessions()" data-i18n="refresh"></button></div>
+<div id="mapWrap" hidden><h2 data-i18n="mapTitle"></h2><iframe class="map" id="mapFrame" loading="lazy"></iframe>
+<p><a id="mapLink" target="_blank" rel="noopener" data-i18n="openMap"></a></p></div>
+<h2 data-i18n="chatTitle"></h2><div id="chatBox"></div>
+<div class="row"><input id="chatInput" data-i18n-ph="chatPh" onkeydown="if(event.key==='Enter')sendChat()">
+<button onclick="sendChat()" data-i18n="send"></button></div></div>
+
+<div class="card"><h2 data-i18n="history"></h2><div id="history"></div></div>
+<div class="card"><h2 data-i18n="audit"></h2><div id="audit"></div></div>
 </main><script>
-const PERMS=[["camera","📷 Camera"],["microphone","🎤 Microphone"],["location","📍 Location"],["screen","🖥 Screen share"],["files","🖼 Gallery / Files (guest বেছে দেবে)"],["contacts","👤 Contacts (guest বেছে দেবে)"],["device","📱 Basic device info"]];
-document.getElementById('perms').innerHTML=PERMS.map(([v,l])=>`<label><input type="checkbox" value="${v}" ${["camera","microphone","location","files"].includes(v)?"checked":""} style="width:auto"> ${l}</label>`).join("");
-let jwt=localStorage.getItem("camlink_jwt")||"",sid=null,ws=null,pc=null,reconnectMs=1000;
+const I18N={
+bn:{tagline:"Invite link পাঠান। Guest নিজে Allow না করলে camera/mic/location কিছুই চালু হবে না।",
+authTitle:"Owner Login / Register",namePh:"আপনার নাম (guest দেখতে পাবে)",passPh:"Password (কমপক্ষে ৮ অক্ষর)",
+register:"Register",login:"Login",newInvite:"নতুন Invite Link",expiry:"মেয়াদ (মিনিট) — link এই সময় পর নিজে বন্ধ হয়ে যাবে",
+makeInvite:"Invite Link + QR বানান",notifBtn:"🔔 Guest join করলে notification চালু করুন",viewer:"Viewer",
+record:"⏺ Record শুরু",stopRecord:"⏹ Record বন্ধ + Download",stop:"⏹ Session বন্ধ করুন",refresh:"History Refresh",
+mapTitle:"📍 Guest-এর Location (map)",openMap:"OpenStreetMap-এ বড় করে খুলুন ↗",chatTitle:"💬 Chat",
+chatPh:"Message লিখুন…",send:"পাঠান",history:"Session History",audit:"Audit Log",
+waiting:"Guest-এর অপেক্ষা…",connected:"Connected. Guest Allow করলে live শুরু হবে।",
+loginFirst:"Login করলে দেখা যাবে",noSession:"কোনো session নেই",copy:"📋 Link copy করুন",copied:"✅ Copy হয়েছে",
+inviteLabel:"Invite link (guest-কে পাঠান):",guestJoined:"Guest join করেছেন!",notifOn:"✅ Notification চালু হয়েছে",
+notifDenied:"Notification permission পাওয়া যায়নি",noStream:"আগে guest-এর live stream আসতে হবে",
+recSaved:"✅ Recording download হয়েছে",connLost:"Connection ছিন্ন, আবার চেষ্টা হচ্ছে…",
+stoppedBy:"Session বন্ধ হয়েছে",permsChanged:"Guest permissions বদলেছে: ",allOff:"সব বন্ধ",
+fileGot:"🖼 File এসেছে: ",contactsGot:"👤 contact share হয়েছে",locLabel:"📍 Location: ",
+perms:{camera:"📷 Camera",microphone:"🎤 Microphone",location:"📍 Location",screen:"🖥 Screen share",
+files:"🖼 Gallery / Files (guest বেছে দেবে)",contacts:"👤 Contacts (guest বেছে দেবে)",device:"📱 Basic device info"}},
+en:{tagline:"Send an invite link. Nothing turns on until the guest taps Allow themselves.",
+authTitle:"Owner Login / Register",namePh:"Your name (the guest will see it)",passPh:"Password (at least 8 characters)",
+register:"Register",login:"Login",newInvite:"New Invite Link",expiry:"Expiry (minutes) — the link stops working after this",
+makeInvite:"Create Invite Link + QR",notifBtn:"🔔 Turn on guest-join notifications",viewer:"Viewer",
+record:"⏺ Start recording",stopRecord:"⏹ Stop + download recording",stop:"⏹ Stop session",refresh:"Refresh history",
+mapTitle:"📍 Guest location (map)",openMap:"Open larger in OpenStreetMap ↗",chatTitle:"💬 Chat",
+chatPh:"Type a message…",send:"Send",history:"Session History",audit:"Audit Log",
+waiting:"Waiting for guest…",connected:"Connected. Live starts when the guest taps Allow.",
+loginFirst:"Login to see this",noSession:"No sessions yet",copy:"📋 Copy link",copied:"✅ Copied",
+inviteLabel:"Invite link (send to guest):",guestJoined:"Guest has joined!",notifOn:"✅ Notifications on",
+notifDenied:"Notification permission was not granted",noStream:"Wait for the guest's live stream first",
+recSaved:"✅ Recording downloaded",connLost:"Connection lost, retrying…",
+stoppedBy:"Session stopped",permsChanged:"Guest changed permissions: ",allOff:"all off",
+fileGot:"🖼 File received: ",contactsGot:"👤 contacts shared",locLabel:"📍 Location: ",
+perms:{camera:"📷 Camera",microphone:"🎤 Microphone",location:"📍 Location",screen:"🖥 Screen share",
+files:"🖼 Gallery / Files (guest picks)",contacts:"👤 Contacts (guest picks)",device:"📱 Basic device info"}}};
+let lang=localStorage.getItem("camlink_lang")||"bn";
+const t=k=>I18N[lang][k]||k;
+function setLang(l){lang=l;localStorage.setItem("camlink_lang",l);document.documentElement.lang=l;
+document.querySelectorAll("[data-i18n]").forEach(e=>e.textContent=t(e.dataset.i18n));
+document.querySelectorAll("[data-i18n-ph]").forEach(e=>e.placeholder=t(e.dataset.i18nPh));
+buildPerms();if(!recorder)recBtn.textContent=t("record");
+history.innerHTML=jwt?history.innerHTML:t("loginFirst");status.textContent=status.textContent||t("waiting")}
+const PERMS=["camera","microphone","location","screen","files","contacts","device"];
+function buildPerms(){const checked=new Set([...document.querySelectorAll("#perms input:checked")].map(x=>x.value));
+const first=!document.querySelector("#perms input");
+perms.innerHTML=PERMS.map(v=>`<label><input type="checkbox" value="${v}" ${(first?["camera","microphone","location","files"].includes(v):checked.has(v))?"checked":""}> ${t("perms")[v]}</label>`).join("")}
+let jwt=localStorage.getItem("camlink_jwt")||"",sid=null,ws=null,pc=null,reconnectMs=1000,inviteUrl="";
+let recorder=null,recChunks=[],notifiedFor=null;
 const H=()=>({Authorization:"Bearer "+jwt,"Content-Type":"application/json"});
 async function api(path,opt={}){const r=await fetch(path,{...opt,headers:{...H(),...(opt.headers||{})}});const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.detail||r.status);return d}
 async function auth(kind){try{const d=await api("/api/auth/"+kind,{method:"POST",body:JSON.stringify({email:email.value,password:password.value,display_name:name.value})});
 jwt=d.token;localStorage.setItem("camlink_jwt",jwt);showApp()}catch(e){authMsg.textContent=e.message}}
 function showApp(){authCard.hidden=true;createCard.hidden=false;liveCard.hidden=false;loadSessions();loadAudit()}
-if(jwt)showApp();
 async function createSession(){const permissions=[...document.querySelectorAll("#perms input:checked")].map(x=>x.value);
 const d=await api("/api/sessions",{method:"POST",body:JSON.stringify({title:title.value,permissions,expiry_minutes:+expiry.value})});
-sid=d.id;invite.innerHTML=`Invite link (guest-কে পাঠান):<br><a href="${d.invite_url}">${d.invite_url}</a>`;
+sid=d.id;inviteUrl=d.invite_url;notifiedFor=null;
+invite.innerHTML=`${t("inviteLabel")}<br><a href="${d.invite_url}">${d.invite_url}</a><br><button class="ghost" onclick="copyInvite()">${t("copy")}</button>`;
 fetch(`/api/sessions/${sid}/qr.svg?url=${encodeURIComponent(d.invite_url)}`,{headers:H()}).then(r=>r.blob()).then(b=>{qr.src=URL.createObjectURL(b);qr.hidden=false});
 connectWs();loadSessions()}
+async function copyInvite(){try{await navigator.clipboard.writeText(inviteUrl);invite.insertAdjacentHTML("beforeend"," "+t("copied"))}catch(_){}}
+async function enableNotifications(){if(!("Notification" in window)){status.textContent=t("notifDenied");return}
+const p=await Notification.requestPermission();
+status.textContent=p==="granted"?t("notifOn"):t("notifDenied")}
+function beep(){try{const ctx=new(window.AudioContext||window.webkitAudioContext)();
+[880,1174].forEach((f,i)=>{const o=ctx.createOscillator(),g=ctx.createGain();o.frequency.value=f;
+o.connect(g);g.connect(ctx.destination);g.gain.setValueAtTime(.18,ctx.currentTime+i*.18);
+g.gain.exponentialRampToValueAtTime(.001,ctx.currentTime+i*.18+.35);
+o.start(ctx.currentTime+i*.18);o.stop(ctx.currentTime+i*.18+.4)})}catch(_){}}
+function notifyGuestJoined(guestName){if(notifiedFor===sid)return;notifiedFor=sid;beep();
+status.textContent="🔔 "+t("guestJoined")+(guestName?" ("+guestName+")":"");
+if("Notification" in window&&Notification.permission==="granted")
+new Notification("CamLink Pro",{body:t("guestJoined")+(guestName?" "+guestName:"")})}
+function showLocation(lat,lon){mapWrap.hidden=false;const d=0.01;
+mapFrame.src=`https://www.openstreetmap.org/export/embed.html?bbox=${lon-d}%2C${lat-d}%2C${lon+d}%2C${lat+d}&layer=mapnik&marker=${lat}%2C${lon}`;
+mapLink.href=`https://www.openstreetmap.org/?mlat=${lat}&mlon=${lon}#map=16/${lat}/${lon}`;
+shared.innerHTML=`${t("locLabel")}<a target="_blank" rel="noopener" href="${mapLink.href}">${lat}, ${lon}</a>`}
+function addChat(text,me){const div=document.createElement("div");div.className="msg "+(me?"me":"them");
+div.textContent=text;chatBox.appendChild(div);chatBox.scrollTop=chatBox.scrollHeight}
+function sendChat(){const text=chatInput.value.trim();if(!text||!ws||ws.readyState!==1)return;
+ws.send(JSON.stringify({type:"chat",text}));addChat(text,true);chatInput.value=""}
+function toggleRecord(){if(recorder){recorder.stop();return}
+const stream=remote.srcObject;
+if(!stream||!stream.getTracks().length){status.textContent=t("noStream");return}
+if(typeof MediaRecorder==="undefined"){status.textContent=t("noStream");return}
+const mime=["video/webm;codecs=vp9,opus","video/webm","video/mp4"].find(m=>MediaRecorder.isTypeSupported(m))||"";
+recChunks=[];recorder=new MediaRecorder(stream,mime?{mimeType:mime}:undefined);
+recorder.ondataavailable=e=>{if(e.data.size)recChunks.push(e.data)};
+recorder.onstop=()=>{const type=recorder.mimeType||"video/webm";
+const blob=new Blob(recChunks,{type});const ext=type.includes("mp4")?"mp4":"webm";
+const a=document.createElement("a");a.href=URL.createObjectURL(blob);
+a.download=`camlink-session-${sid||"live"}-${new Date().toISOString().replace(/[:.]/g,"-")}.${ext}`;a.click();
+recorder=null;recBadge.hidden=true;recBtn.textContent=t("record");status.textContent=t("recSaved");
+try{ws?.send(JSON.stringify({type:"recording",on:false}))}catch(_){}};
+recorder.start(1000);recBadge.hidden=false;recBtn.textContent=t("stopRecord");
+// guest sees a REC indicator too — recording is never hidden
+try{ws?.send(JSON.stringify({type:"recording",on:true}))}catch(_){}}
 async function connectWs(){if(!sid)return;const ice=await api("/api/ice-servers");
 pc=new RTCPeerConnection(ice);pc.ontrack=e=>{remote.srcObject=e.streams[0];liveBadge.hidden=false};
 pc.onicecandidate=e=>{if(e.candidate)ws?.send(JSON.stringify({type:"ice",candidate:e.candidate}))};
 const proto=location.protocol==="https:"?"wss":"ws";
 ws=new WebSocket(`${proto}://${location.host}/ws/${sid}?role=owner&token=${jwt}`);
-ws.onopen=()=>{reconnectMs=1000;status.textContent="Connected. Guest Allow করলে live শুরু হবে।"};
+ws.onopen=()=>{reconnectMs=1000;status.textContent=t("connected")};
 ws.onmessage=async e=>{const m=JSON.parse(e.data);
  if(m.type==="offer"){await pc.setRemoteDescription(m.sdp);const a=await pc.createAnswer();await pc.setLocalDescription(a);ws.send(JSON.stringify({type:"answer",sdp:a}))}
  if(m.type==="ice"&&m.candidate)try{await pc.addIceCandidate(m.candidate)}catch(_){}
+ if(m.type==="guest_joined")notifyGuestJoined(m.guest_name);
+ if(m.type==="peer_joined"&&m.role==="guest")notifyGuestJoined("");
+ if(m.type==="chat")addChat(m.text,false);
  if(m.type==="status")status.textContent=`Status: ${m.session.status} | Guest: ${m.session.guest_name||"-"} | Allowed: ${m.session.granted_permissions.join(", ")||"-"}`;
- if(m.type==="permissions")status.textContent="Guest permissions বদলেছে: "+(m.granted_permissions.join(", ")||"সব বন্ধ");
- if(m.type==="location")shared.innerHTML=`📍 Location: <a target="_blank" href="https://maps.google.com/?q=${m.lat},${m.lon}">${m.lat}, ${m.lon}</a>`;
- if(m.type==="file")shared.innerHTML+=`<br>🖼 File এসেছে: ${m.filename} (History থেকে download)`;
- if(m.type==="contacts")shared.innerHTML+=`<br>👤 ${m.count}টি contact share হয়েছে`;
- if(m.type==="stopped"){status.textContent="Session বন্ধ হয়েছে ("+m.by+")";liveBadge.hidden=true;remote.srcObject=null;loadSessions()}};
-ws.onclose=()=>{if(sid){status.textContent="Connection ছিন্ন, আবার চেষ্টা হচ্ছে…";setTimeout(connectWs,reconnectMs);reconnectMs=Math.min(reconnectMs*2,15000)}}}
-async function stopSession(){if(!sid)return;await api(`/api/sessions/${sid}/stop`,{method:"POST"});liveBadge.hidden=true;remote.srcObject=null;loadSessions()}
-async function loadSessions(){if(!jwt)return;const rows=await api("/api/sessions");
-history.innerHTML=rows.map(s=>`<p>#${s.id} ${s.title} — <b>${s.status}</b> | guest: ${s.guest_name||"-"} | allowed: ${s.granted_permissions.join(",")||"-"} | expires ${s.expires_at}
- <button onclick="watch(${s.id})">Watch</button> <button class="red" onclick="revoke(${s.id})">Revoke</button>
- <button onclick="details(${s.id})">Files/Contacts/Location</button></p>`).join("")||"কোনো session নেই"}
-function watch(id){sid=id;connectWs()}
+ if(m.type==="permissions")status.textContent=t("permsChanged")+(m.granted_permissions.join(", ")||t("allOff"));
+ if(m.type==="location")showLocation(m.lat,m.lon);
+ if(m.type==="file")shared.innerHTML+=`<br>${t("fileGot")}${m.filename}`;
+ if(m.type==="contacts")shared.innerHTML+=`<br>${m.count} ${t("contactsGot")}`;
+ if(m.type==="stopped"){if(recorder)recorder.stop();status.textContent=t("stoppedBy")+" ("+m.by+")";liveBadge.hidden=true;remote.srcObject=null;loadSessions()}};
+ws.onclose=()=>{if(sid&&!liveCard.hidden){status.textContent=t("connLost");setTimeout(connectWs,reconnectMs);reconnectMs=Math.min(reconnectMs*2,15000)}}}
+async function stopSession(){if(!sid)return;if(recorder)recorder.stop();await api(`/api/sessions/${sid}/stop`,{method:"POST"});liveBadge.hidden=true;remote.srcObject=null;loadSessions()}
+async function loadSessions(){if(!jwt){history.textContent=t("loginFirst");return}const rows=await api("/api/sessions");
+history.innerHTML=rows.map(s=>`<div class="hist">#${s.id} ${s.title} — <b>${s.status}</b> | guest: ${s.guest_name||"-"} | allowed: ${s.granted_permissions.join(",")||"-"} | expires ${s.expires_at}<br>
+ <button class="ghost" onclick="watch(${s.id})">Watch</button><button class="red" onclick="revoke(${s.id})">Revoke</button>
+ <button class="ghost" onclick="details(${s.id})">Files/Contacts/Location</button></div>`).join("")||t("noSession")}
+function watch(id){sid=id;notifiedFor=null;connectWs()}
 async function revoke(id){await api(`/api/sessions/${id}/revoke`,{method:"POST"});loadSessions()}
 async function details(id){const d=await api(`/api/sessions/${id}`);
 shared.innerHTML="Files: "+d.files.map(f=>`<a href="#" onclick="dl(${id},${f.id},'${f.filename}');return false">${f.filename}</a>`).join(", ")+
 "<br>Contacts: "+d.contacts.map(c=>`${c.name} ${c.tel} ${c.email}`).join("; ")+
-"<br>Locations: "+d.locations.map(l=>`${l.lat},${l.lon}`).join("; ")+
-"<br>Device: "+JSON.stringify(d.device_info)}
+"<br>Device: "+JSON.stringify(d.device_info);
+if(d.locations.length)showLocation(d.locations[0].lat,d.locations[0].lon)}
 async function dl(s2,fid,nm){const r=await fetch(`/api/sessions/${s2}/files/${fid}`,{headers:H()});const b=await r.blob();
 const a=document.createElement("a");a.href=URL.createObjectURL(b);a.download=nm;a.click()}
 async function loadAudit(){if(!jwt)return;const rows=await api("/api/audit");
 audit.innerHTML=rows.slice(0,30).map(r=>`<small>${r.at} — ${r.event} ${r.detail||""}</small>`).join("<br>")}
+setLang(lang);if(jwt)showApp();else history.textContent=t("loginFirst");
 </script></body></html>

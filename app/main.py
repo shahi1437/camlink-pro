@@ -17,7 +17,7 @@ from .models import Owner, LinkSession, SharedFile, SharedContact, LocationPing,
 from .security import hash_password, verify_password, hash_token, new_token, make_jwt, verify_jwt
 from .ratelimit import rate_limit
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 BASE_DIR = Path(__file__).resolve().parent.parent
 UPLOAD_DIR = Path(os.environ.get("UPLOAD_DIR", BASE_DIR / "uploads"))
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
@@ -104,7 +104,7 @@ class AuthIn(BaseModel):
 class CreateSessionIn(BaseModel):
     title: str = "CamLink session"
     permissions: list[str] = ["camera", "microphone"]
-    expiry_minutes: int = Field(default=60, ge=5, le=1440)
+    expiry_minutes: int = Field(default=10, ge=5, le=1440)
 class ConsentIn(BaseModel):
     guest_name: str = ""
     granted_permissions: list[str]
@@ -268,6 +268,8 @@ async def guest_consent(token: str, body: ConsentIn, request: Request, db: Sessi
     s.status = "active"; s.started_at = s.started_at or now(); db.commit()
     audit(db, "guest_consented", s.owner_id, s.id, ",".join(granted), client_ip(request))
     await broadcast(s.id, {"type": "status", "session": session_dict(s)})
+    await broadcast(s.id, {"type": "guest_joined", "guest_name": s.guest_name,
+                           "granted_permissions": granted, "session_id": s.id})
     return session_dict(s)
 
 @app.post("/api/guest/{token}/permissions")
@@ -356,7 +358,16 @@ async def ws_signaling(websocket: WebSocket, sid: int, role: str, token: str):
         await websocket.send_json(status_msg)
         while True:
             msg = await websocket.receive_json()
-            if msg.get("type") in ("offer", "answer", "ice", "permissions", "status", "ping"):
+            if msg.get("type") == "chat":
+                text = str(msg.get("text", "")).strip()[:1000]
+                if text:
+                    await broadcast(sid, {"type": "chat", "from": role, "text": text,
+                                          "at": now().isoformat()}, exclude_role=role)
+            elif msg.get("type") == "recording" and role == "owner":
+                # guest must always see when the owner records the consented session
+                await broadcast(sid, {"type": "recording", "on": bool(msg.get("on"))},
+                                exclude_role=role)
+            elif msg.get("type") in ("offer", "answer", "ice", "permissions", "status", "ping"):
                 if msg.get("type") == "ping":
                     await websocket.send_json({"type": "pong"}); continue
                 await broadcast(sid, {**msg, "from": role}, exclude_role=role)

@@ -132,3 +132,54 @@ def test_websocket_rejects_bad_token():
         assert False, "should have closed"
     except Exception:
         pass
+
+def test_v11_pages_have_new_features():
+    owner = client.get("/").text
+    for marker in ["MediaRecorder", "openstreetmap.org/export/embed.html", "Notification",
+                   "setLang", 'value="10" selected', "chat", "guest_joined"]:
+        assert marker in owner, marker
+    guest = client.get("/join/abc").text
+    for marker in ["switchCamera", "toggleTorch", "recording", "setLang", "chat"]:
+        assert marker in guest, marker
+    assert client.get("/health").json()["version"] == "1.1.0"
+
+def test_default_expiry_is_10_minutes():
+    from datetime import datetime
+    h = owner_headers("expiry@test.com")
+    r = client.post("/api/sessions", headers=h, json={"title": "T", "permissions": ["camera"]})
+    assert r.status_code == 200, r.text
+    d = r.json()
+    delta = (datetime.fromisoformat(d["expires_at"]) - datetime.fromisoformat(d["created_at"])).total_seconds()
+    assert 9 * 60 <= delta <= 11 * 60
+    r = client.post("/api/sessions", headers=h, json={"permissions": ["camera"], "expiry_minutes": 30})
+    d = r.json()
+    delta = (datetime.fromisoformat(d["expires_at"]) - datetime.fromisoformat(d["created_at"])).total_seconds()
+    assert 29 * 60 <= delta <= 31 * 60
+
+def test_websocket_chat_and_recording_indicator_and_guest_joined():
+    h = owner_headers("chat@test.com"); s = make_session(h); token = s["guest_token"]
+    jwt = h["Authorization"].split()[1]
+    with client.websocket_connect(f"/ws/{s['id']}?role=owner&token={jwt}") as owner_ws:
+        assert owner_ws.receive_json()["type"] == "status"
+        # consent broadcasts status + guest_joined to the waiting owner
+        client.post(f"/api/guest/{token}/consent", json={"guest_name": "Rahim", "granted_permissions": ["camera"]})
+        types = [owner_ws.receive_json()["type"] for _ in range(2)]
+        assert "guest_joined" in types
+        with client.websocket_connect(f"/ws/{s['id']}?role=guest&token={token}") as guest_ws:
+            assert guest_ws.receive_json()["type"] == "status"
+            assert owner_ws.receive_json()["type"] == "peer_joined"
+            guest_ws.send_json({"type": "chat", "text": "  আসসালামু আলাইকুম  "})
+            m = owner_ws.receive_json()
+            assert m["type"] == "chat" and m["from"] == "guest" and m["text"] == "আসসালামু আলাইকুম"
+            owner_ws.send_json({"type": "chat", "text": "x" * 5000})
+            m = guest_ws.receive_json()
+            assert m["type"] == "chat" and len(m["text"]) == 1000  # capped
+            # owner recording state is relayed so the guest always sees REC
+            owner_ws.send_json({"type": "recording", "on": True})
+            m = guest_ws.receive_json()
+            assert m == {"type": "recording", "on": True, "from": "owner"} or m["type"] == "recording"
+            # guest cannot fake a recording indicator
+            guest_ws.send_json({"type": "recording", "on": True})
+            guest_ws.send_json({"type": "chat", "text": "after"})
+            m = owner_ws.receive_json()
+            assert m["type"] == "chat" and m["text"] == "after"
