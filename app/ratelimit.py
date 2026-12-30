@@ -5,7 +5,7 @@ from fastapi import HTTPException, Request
 _hits = defaultdict(deque)
 
 def rate_limit(request: Request, bucket: str, limit: int = 20, window: int = 60):
-    ip = request.client.host if request.client else "unknown"
+    fwd=request.headers.get("x-forwarded-for",""); ip=fwd.split(",")[0].strip() if fwd else (request.client.host if request.client else "unknown")
     key = f"{bucket}:{ip}"
     now = time.time()
     q = _hits[key]

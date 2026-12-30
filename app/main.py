@@ -17,7 +17,7 @@ from .models import Owner, LinkSession, SharedFile, SharedContact, LocationPing,
 from .security import hash_password, verify_password, hash_token, new_token, make_jwt, verify_jwt
 from .ratelimit import rate_limit
 
-VERSION = "1.1.1"
+VERSION = "1.1.2"
 BASE_DIR = Path(__file__).resolve().parent.parent
 UPLOAD_DIR = Path(os.environ.get("UPLOAD_DIR", BASE_DIR / "uploads"))
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
@@ -37,6 +37,9 @@ def audit(db, event, owner_id=None, session_id=None, detail="", ip=""):
     db.commit()
 
 def client_ip(request: Request) -> str:
+    fwd = request.headers.get("x-forwarded-for", "")
+    if fwd:
+        return fwd.split(",")[0].strip()
     return request.client.host if request.client else ""
 
 def current_owner(authorization: str = Header(default=""), db: Session = Depends(get_db)) -> Owner:
@@ -54,7 +57,7 @@ def session_or_404(db, sid):
     s = db.get(LinkSession, sid)
     if not s:
         raise HTTPException(404, "Session not found")
-    if s.status in ("invited", "active") and aware(s.expires_at) < now():
+    if s.status == "invited" and aware(s.expires_at) < now():  # expiry kills unused invite, not a live session
         s.status = "expired"; s.ended_at = now(); db.commit()
     return s
 
@@ -62,7 +65,7 @@ def guest_session(db, token: str) -> LinkSession:
     s = db.query(LinkSession).filter_by(guest_token_hash=hash_token(token)).first()
     if not s:
         raise HTTPException(404, "Invalid or expired invite link")
-    if s.status in ("invited", "active") and aware(s.expires_at) < now():
+    if s.status == "invited" and aware(s.expires_at) < now():  # expiry kills unused invite, not a live session
         s.status = "expired"; s.ended_at = now(); db.commit()
     if s.status in ("revoked", "expired", "stopped"):
         raise HTTPException(410, f"Session is {s.status}")
@@ -131,9 +134,10 @@ def health(): return {"ok": True, "version": VERSION}
 
 @app.get("/api/ice-servers")
 def ice_servers():
-    servers = [{"urls": os.environ.get("STUN_URL", "stun:stun.l.google.com:19302")}]
+    servers = [{"urls": [u.strip() for u in os.environ.get(
+        "STUN_URL", "stun:stun.l.google.com:19302,stun:stun1.l.google.com:19302").split(",") if u.strip()]}]
     if os.environ.get("TURN_URL"):
-        servers.append({"urls": os.environ["TURN_URL"],
+        servers.append({"urls": [u.strip() for u in os.environ["TURN_URL"].split(",") if u.strip()],
                         "username": os.environ.get("TURN_USERNAME", ""),
                         "credential": os.environ.get("TURN_CREDENTIAL", "")})
     return {"iceServers": servers}
@@ -176,7 +180,11 @@ def create_session(body: CreateSessionIn, request: Request, owner: Owner = Depen
                     expires_at=now() + timedelta(minutes=body.expiry_minutes))
     db.add(s); db.commit(); db.refresh(s)
     audit(db, "session_created", owner.id, s.id, ",".join(perms), client_ip(request))
-    base = str(request.base_url).rstrip("/")
+    proto = request.headers.get("x-forwarded-proto", request.url.scheme).split(",")[0].strip()
+    host = request.headers.get("x-forwarded-host", request.url.netloc).split(",")[0].strip()
+    if host.endswith(".onrender.com"):
+        proto = "https"  # camera/mic require a secure context
+    base = f"{proto}://{host}"
     return {**session_dict(s, owner), "invite_url": f"{base}/join/{token}", "guest_token": token}
 
 @app.get("/api/sessions")
@@ -340,6 +348,7 @@ async def guest_upload(token: str, file: UploadFile = File(...), db: Session = D
 @app.websocket("/ws/{sid}")
 async def ws_signaling(websocket: WebSocket, sid: int, role: str, token: str):
     db = next(get_db())
+    registered = False
     try:
         s = db.get(LinkSession, sid)
         if not s or role not in ("owner", "guest"):
@@ -351,11 +360,11 @@ async def ws_signaling(websocket: WebSocket, sid: int, role: str, token: str):
             if hash_token(token) != s.guest_token_hash or s.status != "active":
                 await websocket.close(code=4401); return
         await websocket.accept()
-        status_msg = {"type": "status", "session": session_dict(s)}
+        registered = True
         db.close()  # don't hold a DB transaction open for the socket's lifetime
         peers.setdefault(sid, {})[role] = (websocket, asyncio.get_running_loop())
+        await websocket.send_json({"type": "status", "session": session_dict(s)})
         await broadcast(sid, {"type": "peer_joined", "role": role}, exclude_role=role)
-        await websocket.send_json(status_msg)
         while True:
             msg = await websocket.receive_json()
             if msg.get("type") == "chat":
@@ -385,6 +394,10 @@ async def ws_signaling(websocket: WebSocket, sid: int, role: str, token: str):
     except WebSocketDisconnect:
         pass
     finally:
-        peers.get(sid, {}).pop(role, None)
-        await broadcast(sid, {"type": "peer_left", "role": role}, exclude_role=role)
+        # only remove/broadcast if this socket is still the registered peer
+        # (a rejected or replaced socket must not evict the live one)
+        cur = peers.get(sid, {}).get(role)
+        if registered and cur and cur[0] is websocket:
+            peers[sid].pop(role, None)
+            await broadcast(sid, {"type": "peer_left", "role": role}, exclude_role=role)
         db.close()

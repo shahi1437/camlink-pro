@@ -32,7 +32,7 @@ small{color:#57534e}.row{display:flex;gap:8px}.row>*{flex:1}
 <div class="card" id="consentCard"><h2 data-i18n="readFirst"></h2>
 <p id="who"></p><p data-i18n="consentText"></p>
 <input type="text" id="guestName" data-i18n-ph="namePh"><div id="permList"></div>
-<button onclick="allow()" data-i18n="allow"></button>
+<button id="allowBtn" onclick="allow()" data-i18n="allow" disabled></button>
 <button class="grey" onclick="decline()" data-i18n="decline"></button><p id="msg"></p></div>
 
 <div class="card" id="liveCard" hidden>
@@ -94,29 +94,31 @@ screen:"🖥 My Screen (only if you pick it)",files:"🖼 Gallery/Files (only wh
 contacts:"👤 Contacts (only what you pick)",device:"📱 Basic device info (browser, language, screen size)"}}};
 let lang=localStorage.getItem("camlink_lang")||"bn";
 const t=k=>I18N[lang][k]||k;
-const token=location.pathname.split("/join/")[1];
+const token=decodeURIComponent(location.pathname.split("/join/")[1].split("/")[0]);
 let stream=null,screenStream=null,pc=null,ws=null,sid=null,granted=new Set(),requested=[],reconnectMs=1000,watchId=null;
-let facing="environment",torchOn=false,sessionInfo=null;
+let wsGen=0,sessionEnded=false;
+let facing="user",torchOn=false,sessionInfo=null;
 function setLang(l){lang=l;localStorage.setItem("camlink_lang",l);document.documentElement.lang=l;
 document.querySelectorAll("[data-i18n]").forEach(e=>e.textContent=t(e.dataset.i18n));
 document.querySelectorAll("[data-i18n-ph]").forEach(e=>e.placeholder=t(e.dataset.i18nPh));
 renderWho();renderPerms();if(!liveCard.hidden){buildToggles();buildExtra()}}
+const esc=x=>String(x??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 function renderWho(){if(!sessionInfo){who.textContent=t("loading");return}
-who.innerHTML=`<b>${sessionInfo.owner_name}</b> ${t("invitedBy")}: “${sessionInfo.title}”<br><small>${t("expiry")}: ${sessionInfo.expires_at}</small>`}
+who.innerHTML=`<b>${esc(sessionInfo.owner_name)}</b> ${t("invitedBy")}: “${esc(sessionInfo.title)}”<br><small>${t("expiry")}: ${esc(sessionInfo.expires_at)}</small>`}
 function renderPerms(){const checked=new Set([...document.querySelectorAll("#permList input:checked")].map(x=>x.value));
 const first=!document.querySelector("#permList input");
 permList.innerHTML=requested.map(p=>`<label><input type="checkbox" value="${p}" ${(first||checked.has(p))?"checked":""}> ${t("labels")[p]||p}</label>`).join("")}
 fetch("/api/guest/"+token).then(r=>{if(!r.ok)throw 0;return r.json()}).then(d=>{sid=d.id;sessionInfo=d;requested=d.requested_permissions;
-renderWho();renderPerms()}).catch(()=>msg.textContent=t("badLink"));
+renderWho();renderPerms();allowBtn.disabled=false}).catch(()=>msg.textContent=t("badLink"));
 function decline(){document.body.innerHTML=`<main><h2>${t("declined")}</h2><p>${t("closePage")}</p></main>`}
-async function allow(){
+async function allow(){if(allowBtn.disabled)return;allowBtn.disabled=true;
  granted=new Set([...document.querySelectorAll("#permList input:checked")].map(x=>x.value));
- if(!granted.size){msg.textContent=t("pickOne");return}
+ if(!granted.size){msg.textContent=t("pickOne");allowBtn.disabled=false;return}
  const device_info={platform:navigator.platform,language:navigator.language,screen:`${screen.width}x${screen.height}`,
   timezone:Intl.DateTimeFormat().resolvedOptions().timeZone,browser:navigator.userAgent.slice(0,120)};
  const r=await fetch(`/api/guest/${token}/consent`,{method:"POST",headers:{"Content-Type":"application/json"},
   body:JSON.stringify({guest_name:guestName.value,granted_permissions:[...granted],device_info:granted.has("device")?device_info:{}})});
- if(!r.ok){msg.textContent=t("problem");return}
+ if(!r.ok){msg.textContent=t("problem");allowBtn.disabled=false;return}
  consentCard.hidden=true;liveCard.hidden=false;buildToggles();buildExtra();
  switchBtn.hidden=!granted.has("camera");torchBtn.hidden=!granted.has("camera");
  await startMedia();connectWs();if(granted.has("location"))startLocation();
@@ -134,7 +136,7 @@ async function startMedia(){const want={video:granted.has("camera")?{facingMode:
  try{stream=await navigator.mediaDevices.getUserMedia(want);preview.srcObject=stream}
  catch(e){liveMsg.textContent=t("noMedia")}}
 async function switchCamera(){if(!granted.has("camera"))return;
-const next=facing==="environment"?"user":"environment";
+const next=facing==="user"?"environment":"user";
 try{const newStream=await navigator.mediaDevices.getUserMedia({video:{facingMode:next},audio:false});
 const newTrack=newStream.getVideoTracks()[0];torchOn=false;
 const sender=pc?.getSenders().find(s=>s.track&&s.track.kind==="video");
@@ -153,13 +155,13 @@ div.textContent=text;chatBox.appendChild(div);chatBox.scrollTop=chatBox.scrollHe
 function sendChat(){const text=chatInput.value.trim();if(!text||!ws||ws.readyState!==1)return;
 ws.send(JSON.stringify({type:"chat",text}));addChat(text,true);chatInput.value=""}
 let pendingIce=[];
-async function connectWs(){pendingIce=[];try{pc?.close()}catch(_){}const ice=await fetch("/api/ice-servers").then(r=>r.json());
+async function connectWs(){const gen=++wsGen;pendingIce=[];try{ws?.close()}catch(_){}try{pc?.close()}catch(_){}const ice=await fetch("/api/ice-servers").then(r=>r.json());
  pc=new RTCPeerConnection(ice);
  stream?.getTracks().forEach(tr=>pc.addTrack(tr,stream));
  screenStream?.getTracks().forEach(tr=>pc.addTrack(tr,screenStream));
  pc.onicecandidate=e=>{if(e.candidate)ws?.send(JSON.stringify({type:"ice",candidate:e.candidate}))};
  const proto=location.protocol==="https:"?"wss":"ws";
- ws=new WebSocket(`${proto}://${location.host}/ws/${sid}?role=guest&token=${token}`);
+ ws=new WebSocket(`${proto}://${location.host}/ws/${sid}?role=guest&token=${encodeURIComponent(token)}`);
  ws.onopen=async()=>{reconnectMs=1000;liveMsg.textContent=t("connected");
   const offer=await pc.createOffer();await pc.setLocalDescription(offer);ws.send(JSON.stringify({type:"offer",sdp:offer}))};
  ws.onmessage=async e=>{const m=JSON.parse(e.data);
@@ -169,8 +171,7 @@ async function connectWs(){pendingIce=[];try{pc?.close()}catch(_){}const ice=awa
   if(m.type==="chat")addChat(m.text,false);
   if(m.type==="recording")recBadge.hidden=!m.on;
   if(m.type==="stopped")ended(t("endedByOwner"))};
- ws.onclose=()=>{if(!liveCard.hidden){liveMsg.textContent=t("connLost");
-  setTimeout(connectWs,reconnectMs);reconnectMs=Math.min(reconnectMs*2,15000)}}}
+ ws.onclose=e=>{if(gen!==wsGen||sessionEnded)return;if(e.code===4401||e.code===4404){ended(t("endedByOwner"));return}if(!liveCard.hidden){liveMsg.textContent=t("connLost");setTimeout(()=>{if(gen===wsGen&&!sessionEnded)connectWs()},reconnectMs);reconnectMs=Math.min(reconnectMs*2,15000)}}}
 async function togglePerm(el){const p=el.dataset.perm;el.checked?granted.add(p):granted.delete(p);
  if(p==="camera")stream?.getVideoTracks().forEach(tr=>tr.enabled=el.checked);
  if(p==="microphone")stream?.getAudioTracks().forEach(tr=>tr.enabled=el.checked);
@@ -178,7 +179,7 @@ async function togglePerm(el){const p=el.dataset.perm;el.checked?granted.add(p):
  if(p==="screen"&&!el.checked){screenStream?.getTracks().forEach(tr=>tr.stop());screenStream=null}
  await fetch(`/api/guest/${token}/permissions`,{method:"POST",headers:{"Content-Type":"application/json"},
   body:JSON.stringify({granted_permissions:[...granted]})})}
-function startLocation(){if(!navigator.geolocation)return;
+function startLocation(){if(!navigator.geolocation||watchId!==null)return;
  watchId=navigator.geolocation.watchPosition(pos=>{
   fetch(`/api/guest/${token}/location`,{method:"POST",headers:{"Content-Type":"application/json"},
    body:JSON.stringify({lat:pos.coords.latitude,lon:pos.coords.longitude,accuracy:pos.coords.accuracy})});
@@ -195,7 +196,7 @@ async function pickContacts(){try{const picked=await navigator.contacts.select([
  const contacts=picked.map(c=>({name:(c.name||[])[0]||"",tel:(c.tel||[])[0]||"",email:(c.email||[])[0]||""}));
  await fetch(`/api/guest/${token}/contacts`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({contacts})});
  liveMsg.textContent=`✅ ${contacts.length} ${t("contactsSent")}`}catch(e){liveMsg.textContent=t("contactsCancel")}}
-function ended(text){stream?.getTracks().forEach(tr=>tr.stop());screenStream?.getTracks().forEach(tr=>tr.stop());stopLocation();
+function ended(text){sessionEnded=true;stream?.getTracks().forEach(tr=>tr.stop());screenStream?.getTracks().forEach(tr=>tr.stop());stopLocation();
  document.body.innerHTML=`<main><h2>${text}</h2><p>${t("allOff")}</p></main>`}
 async function stopAll(){await fetch(`/api/guest/${token}/stop`,{method:"POST"});
  try{ws?.send(JSON.stringify({type:"stop"}))}catch(_){} ended(t("endedByMe"))}

@@ -141,7 +141,7 @@ def test_v11_pages_have_new_features():
     guest = client.get("/join/abc").text
     for marker in ["switchCamera", "toggleTorch", "recording", "setLang", "chat"]:
         assert marker in guest, marker
-    assert client.get("/health").json()["version"] == "1.1.1"
+    assert client.get("/health").json()["version"] == "1.1.2"
 
 def test_default_expiry_is_10_minutes():
     from datetime import datetime
@@ -190,3 +190,31 @@ def test_stale_login_and_reoffer_fixes():
     assert "pendingIce" in owner
     guest = client.get("/join/whatever").text
     assert "peer_joined" in guest and "pendingIce" in guest
+
+def test_v112_id_conflicts_and_autoplay_and_expiry():
+    owner = client.get("/").text
+    # window.history/status/name must not shadow elements
+    for bad in ['id="history"', 'id="status"', 'id="name"']:
+        assert bad not in owner
+    for good in ['id="historyBox"', 'id="statusBox"', 'id="ownerName"', "unmute", "remoteVideo.muted=true"]:
+        assert good in owner
+    guest = client.get("/join/abc").text
+    assert 'id="allowBtn"' in guest and 'let facing="user"' in guest
+    # active session survives invite expiry; unused invite expires
+    from app.main import SessionLocal
+    from app.models import LinkSession, now
+    from datetime import timedelta
+    h = owner_headers("expiry2@test.com"); s = make_session(h); token = s["guest_token"]
+    client.post(f"/api/guest/{token}/consent", json={"granted_permissions": ["camera"]})
+    db = SessionLocal(); row = db.get(LinkSession, s["id"])
+    row.expires_at = now() - timedelta(minutes=1); db.commit(); db.close()
+    assert client.get(f"/api/guest/{token}").status_code == 200  # live session not killed
+    s2 = make_session(h)
+    db = SessionLocal(); row = db.get(LinkSession, s2["id"])
+    row.expires_at = now() - timedelta(minutes=1); db.commit(); db.close()
+    assert client.get(f"/api/guest/{s2['guest_token']}").status_code == 410  # unused invite expires
+    # invite url https behind proxy header
+    r = client.post("/api/sessions", headers={**h, "x-forwarded-proto": "https",
+                    "x-forwarded-host": "camlink-pro.onrender.com"},
+                    json={"permissions": ["camera"]})
+    assert r.json()["invite_url"].startswith("https://camlink-pro.onrender.com/join/")

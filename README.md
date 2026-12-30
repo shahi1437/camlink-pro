@@ -1,4 +1,4 @@
-# CamLink Pro v1.1.1
+# CamLink Pro v1.1.2
 
 Consent-first invite-link sharing: owner একটা link/QR পাঠায়, guest (Android Chrome / iPhone Safari)
 নিজে দেখে Allow করলেই শুধু camera, microphone, location, screen, বেছে দেওয়া file/contact share হয়।
@@ -84,3 +84,14 @@ Firewall-এ UDP 3478 ও 49152–49200 খুলতে হবে। coturn free
 - Live: https://camlink-pro.onrender.com (Render free plan — কিছুক্ষণ না চালালে ঘুমিয়ে যায়,
   প্রথম খুলতে ~১ মিনিট লাগতে পারে; SQLite data redeploy/restart-এ reset হতে পারে)।
 - সব free/open-source, কোনো paid API/card লাগে না। Server/domain আপনার নিজের খরচ হতে পারে।
+
+
+## v1.1.2 fixes
+- Owner page element-id conflicts (history/status/name) fixed; history/status/name now work.
+- Video autoplay muted + Unmute button (iPhone blocks unmuted autoplay).
+- Invite expiry no longer kills a live session; only unused invites expire.
+- Rate-limit/audit use real client IP behind Render proxy; invite links forced https on onrender.com.
+- WS reconnect no longer duplicates/loops after stop; XSS escaping added.
+
+## TURN (if video fails on mobile data but works on Wi-Fi)
+STUN-only cannot cross some mobile NATs. Free option without card: create a free account at https://www.metered.ca/tools/openrelay/ (Open Relay, free tier) or self-host coturn (docker-compose profile included). Then set Render env vars TURN_URL (comma-separated turn:/turns: urls), TURN_USERNAME, TURN_CREDENTIAL and redeploy. No paid plan needed for the app itself.
