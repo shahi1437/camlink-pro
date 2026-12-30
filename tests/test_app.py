@@ -141,7 +141,7 @@ def test_v11_pages_have_new_features():
     guest = client.get("/join/abc").text
     for marker in ["switchCamera", "toggleTorch", "recording", "setLang", "chat"]:
         assert marker in guest, marker
-    assert client.get("/health").json()["version"] == "1.2.2"
+    assert client.get("/health").json()["version"] == "1.3.0"
 
 def test_default_expiry_is_10_minutes():
     from datetime import datetime
@@ -310,3 +310,38 @@ def test_v122_login_admin_loading_fixes():
     r = client.post("/api/auth/login", json={"email": "case@test.com", "password": "wrongpass1"})
     assert r.status_code == 401 and "password" in r.json()["detail"]
     assert client.post("/api/auth/login", json={"email": "Case@Test.com", "password": "password123"}).status_code == 200
+
+def test_v130_persistent_login():
+    import base64, json, time
+    # JWT lasts ~30 days, not 12 hours
+    tok = make_jwt(7)
+    payload = json.loads(base64.urlsafe_b64decode(tok.split(".")[1] + "=="))
+    assert 29 * 86400 < payload["exp"] - time.time() <= 30 * 86400
+    # /api/me session check
+    assert client.get("/api/me").status_code == 401
+    h = owner_headers("persist@test.com")
+    r = client.get("/api/me", headers=h)
+    assert r.status_code == 200 and r.json()["email"] == "persist@test.com"
+    assert r.json()["display_name"] == "Shahidur"
+    # auth response advertises 30-day login + display name for prefill
+    r = client.post("/api/auth/login", json={"email": "persist@test.com", "password": "password123"})
+    assert r.json()["expires_in_days"] == 30 and r.json()["display_name"] == "Shahidur"
+    # PWA manifest + icon
+    m = client.get("/manifest.webmanifest")
+    assert m.status_code == 200 and m.json()["display"] == "standalone"
+    assert m.json()["icons"][0]["src"] == "/static/icon.svg"
+    assert client.get("/static/icon.svg").status_code == 200
+    # owner page: autocomplete, prefill, auto-restore, clear only on 401
+    owner = client.get("/").text
+    for marker in ['rel="manifest"', "apple-mobile-web-app-capable",
+                   'autocomplete="username"', 'autocomplete="current-password"',
+                   "new-password", 'autocomplete="name"', "camlink_name",
+                   "prefillAuth", 'api("/api/me")', "showApp(); // auto-restore",
+                   "ONLY a confirmed 401 clears"]:
+        assert marker in owner, marker
+    # clearLogin must not erase remembered email/name
+    assert 'clearLogin(){jwt="";localStorage.removeItem("camlink_jwt");prefillAuth()' in owner
+    # admin: manifest + network/5xx keep saved login with retry
+    admin = client.get("/admin").text
+    assert 'rel="manifest"' in admin and "Login save আছে" in admin
+    assert "only 401 above clears it" in admin

@@ -1,6 +1,14 @@
 <!doctype html><html lang="bn"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#0b1026">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/static/icon.svg">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="CamLink">
+
 <title>CamLink Pro — Owner Dashboard</title>
 <style>
 *{box-sizing:border-box}body{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;margin:0;min-height:100vh;color:#eef2ff;
@@ -35,9 +43,12 @@ iframe.map{width:100%;height:280px;border:0;border-radius:16px;background:#1e293
 <div class="spacer"></div><div class="lang"><button class="ghost" onclick="setLang('bn')">বাংলা</button><button class="ghost" onclick="setLang('en')">English</button></div></header>
 
 <div class="card" id="authCard"><h2 data-i18n="authTitle"></h2>
-<input id="ownerName" data-i18n-ph="namePh"><input id="ownerEmail" type="email" placeholder="Email">
-<input id="ownerPassword" type="password" data-i18n-ph="passPh">
-<button id="regBtn" onclick="auth('register')" data-i18n="register"></button><button id="loginBtn" onclick="auth('login')" data-i18n="login"></button>
+<form id="authForm" method="post" action="/api/auth/login" onsubmit="return submitAuth(event)">
+<input id="ownerName" name="name" autocomplete="name" data-i18n-ph="namePh">
+<input id="ownerEmail" name="username" type="email" autocomplete="username" inputmode="email" placeholder="Email">
+<input id="ownerPassword" name="password" type="password" autocomplete="current-password" data-i18n-ph="passPh">
+<button id="regBtn" type="submit" onclick="authKind='register';ownerPassword.autocomplete='new-password'" data-i18n="register"></button><button id="loginBtn" type="submit" onclick="authKind='login';ownerPassword.autocomplete='current-password'" data-i18n="login"></button>
+</form>
 <p id="authMsg"></p></div>
 
 <div class="card" id="createCard" hidden><h2 data-i18n="newInvite"></h2>
@@ -118,18 +129,21 @@ async function api(path,opt={}){const ctrl=new AbortController();const timer=set
 let r;try{r=await fetch(path,{...opt,signal:ctrl.signal,cache:"no-store",headers:{...H(),...(opt.headers||{})}})}
 catch(e){clearTimeout(timer);throw new Error(e.name==="AbortError"?t("timeout"):t("netErr"))}
 clearTimeout(timer);const d=await r.json().catch(()=>({}));
+// ONLY a confirmed 401 clears the saved login. Network/timeout/5xx keep it,
+ // so a sleeping free server never logs the user out.
 if(r.status===401&&!path.startsWith("/api/auth/")){clearLogin();
 authMsg.textContent="Session expired / server restarted — আবার Register/Login করুন।"}
-if(!r.ok)throw new Error(typeof d.detail==="string"?d.detail:(Array.isArray(d.detail)?d.detail.map(x=>x.msg).join(", "):"Error "+r.status));return d}
-function clearLogin(){jwt="";localStorage.removeItem("camlink_jwt");localStorage.removeItem("camlink_email");
+if(!r.ok){const err=new Error(typeof d.detail==="string"?d.detail:(Array.isArray(d.detail)?d.detail.map(x=>x.msg).join(", "):"Error "+r.status));err.status=r.status;throw err}return d}
+function clearLogin(){jwt="";localStorage.removeItem("camlink_jwt");prefillAuth(); // email/name stay remembered for prefill
 authCard.hidden=false;createCard.hidden=true;liveCard.hidden=true}
 function logout(){clearLogin();authMsg.textContent="Logout হয়েছে। এখন অন্য email দিয়ে login/register করুন।";historyBox.textContent=t("loginFirst");auditBox.innerHTML=""}
+let authKind='login';function submitAuth(e){e.preventDefault();auth(authKind);return false}
 async function auth(kind){const email=ownerEmail.value.trim().toLowerCase();ownerEmail.value=email;
 if(!email.includes("@")){authMsg.textContent=t("badEmail");return}
 if(ownerPassword.value.length<8){authMsg.textContent="❌ "+t("passPh");return}
 regBtn.disabled=loginBtn.disabled=true;authMsg.textContent=t("loading");
 try{const d=await api("/api/auth/"+kind,{method:"POST",body:JSON.stringify({email,password:ownerPassword.value,display_name:ownerName.value.trim()})});
-jwt=d.token;localStorage.setItem("camlink_jwt",jwt);localStorage.setItem("camlink_email",d.email||email);
+jwt=d.token;localStorage.setItem("camlink_jwt",jwt);localStorage.setItem("camlink_email",d.email||email);localStorage.setItem("camlink_name",d.display_name||ownerName.value.trim());
 authMsg.textContent=t("loggedIn")+(d.email||email);showApp()}
 catch(e){authMsg.textContent="❌ "+e.message}
 finally{regBtn.disabled=loginBtn.disabled=false}}
@@ -213,5 +227,15 @@ async function dl(s2,fid,nm){const r=await fetch(`/api/sessions/${s2}/files/${fi
 const a=document.createElement("a");a.href=URL.createObjectURL(b);a.download=nm;a.click()}
 async function loadAudit(){if(!jwt)return;let rows;try{rows=await api("/api/audit")}catch(_){return}
 auditBox.innerHTML=rows.slice(0,30).map(r=>`<small>${r.at} — ${r.event} ${r.detail||""}</small>`).join("<br>")}
-setLang(lang);if(jwt){api("/api/sessions").then(()=>showApp()).catch(()=>{historyBox.textContent=t("loginFirst")})}else historyBox.textContent=t("loginFirst");
+function prefillAuth(){ownerEmail.value=localStorage.getItem("camlink_email")||ownerEmail.value;
+ownerName.value=localStorage.getItem("camlink_name")||ownerName.value}
+ownerEmail.addEventListener("input",()=>localStorage.setItem("camlink_email",ownerEmail.value.trim().toLowerCase()));
+ownerName.addEventListener("input",()=>localStorage.setItem("camlink_name",ownerName.value.trim()));
+setLang(lang);prefillAuth();
+if(jwt){showApp(); // auto-restore: logged in immediately, no re-login
+ api("/api/me").then(d=>{localStorage.setItem("camlink_email",d.email);
+  if(d.display_name)localStorage.setItem("camlink_name",d.display_name);prefillAuth();
+  whoBox.textContent=t("loggedIn")+d.email})
+ .catch(e=>{if(e.status!==401)statusBox.textContent=t("netErr")+" (login save আছে, আবার চেষ্টা করুন)"})}
+else historyBox.textContent=t("loginFirst");
 </script></body></html>

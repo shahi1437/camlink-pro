@@ -24,9 +24,12 @@ def new_token() -> str:
 def _b64u(b: bytes) -> str:
     return base64.urlsafe_b64encode(b).rstrip(b"=").decode()
 
-def make_jwt(owner_id: int, hours: int = 12) -> str:
+JWT_DAYS = 30  # login once, stay logged in ~1 month
+
+def make_jwt(owner_id: int, days: int = JWT_DAYS) -> str:
     header = _b64u(json.dumps({"alg": "HS256", "typ": "JWT"}).encode())
-    payload = _b64u(json.dumps({"sub": owner_id, "exp": int(time.time()) + hours * 3600}).encode())
+    now_ts = int(time.time())
+    payload = _b64u(json.dumps({"sub": owner_id, "iat": now_ts, "exp": now_ts + days * 86400}).encode())
     sig = _b64u(hmac.new(SECRET.encode(), f"{header}.{payload}".encode(), hashlib.sha256).digest())
     return f"{header}.{payload}.{sig}"
 

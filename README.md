@@ -1,4 +1,4 @@
-# CamLink Pro v1.2.2
+# CamLink Pro v1.3.0
 
 Consent-first invite-link sharing: owner একটা link/QR পাঠায়, guest (Android Chrome / iPhone Safari)
 নিজে দেখে Allow করলেই শুধু camera, microphone, location, screen, বেছে দেওয়া file/contact share হয়।
@@ -116,3 +116,28 @@ STUN-only cannot cross some mobile NATs. Free option without card: create a free
 ## v1.2.2 — Login/admin loading fix
 
 Root cause: owner had registered/logged in with a non-admin email and there was no logout/switch-account button, so `/admin` always failed; login/admin fetches also had no timeout or loading message while the free Render server wakes (~1 min), so it looked stuck; HTML had no cache headers so iPhone could serve a stale page; and the permission checkbox selector was wrong (`#permsBoxBox`) so invite creation sent no permissions. Fixes: Logout/অন্য account + 👑 Admin button and logged-in email shown, admin page names the current account and offers one-tap logout to login with the admin Gmail, 75s fetch timeout with clear Bangla waiting/error messages, buttons disabled while loading, stale token cleared on 401 (owner + admin), `Cache-Control: no-store` on all HTML pages, Bangla auth errors, email lower-cased client-side, permission selector fixed.
+
+## v1.3.0 — Persistent login (login once, stay logged in)
+
+- JWT now lasts **30 days** (was 12 hours). Owner + admin pages auto-restore
+  the saved login from `localStorage` on load — no re-login every visit.
+- Saved login is cleared **only on a confirmed 401**. Network errors,
+  timeouts and server 5xx (e.g. free Render waking up) keep the login and
+  show a retry message instead of logging you out.
+- Email + name are remembered and prefilled; the login form uses
+  `autocomplete="username" / "current-password" / "new-password"` so iPhone
+  offers to save the password in iCloud Keychain.
+- PWA manifest (`/manifest.webmanifest`) + icon + Apple home-screen meta:
+  "Add to Home Screen" installs CamLink as an app whose storage (saved
+  login) persists.
+- `GET /api/me` session check returns the logged-in owner (401 if not).
+
+### ⚠️ Honest limit — accounts vs. login persistence
+The 30-day login only survives while the **account** survives. Render's free
+plan uses SQLite on ephemeral disk: **every redeploy/restart wipes the
+database and all registered accounts**, so the saved token then gets a real
+401 and you must register again. To truly persist accounts for free, point
+`DATABASE_URL` at an external free Postgres (e.g. a free Neon.tech database:
+create project → copy connection string → set Render env `DATABASE_URL` to
+`postgresql://...` → redeploy; no card needed on Neon's free tier). The app
+already supports Postgres via SQLAlchemy — no code change required.

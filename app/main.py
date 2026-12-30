@@ -14,10 +14,10 @@ from sqlalchemy.orm import Session
 
 from .db import Base, engine, get_db, SessionLocal
 from .models import Owner, LinkSession, SharedFile, SharedContact, LocationPing, AuditLog, now
-from .security import hash_password, verify_password, hash_token, new_token, make_jwt, verify_jwt
+from .security import hash_password, verify_password, hash_token, new_token, make_jwt, verify_jwt, JWT_DAYS
 from .ratelimit import rate_limit
 
-VERSION = "1.2.2"
+VERSION = "1.3.0"
 BASE_DIR = Path(__file__).resolve().parent.parent
 UPLOAD_DIR = Path(os.environ.get("UPLOAD_DIR", BASE_DIR / "uploads"))
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
@@ -147,6 +147,17 @@ def join_page(token: str): return page("guest.html")
 @app.get("/health")
 def health(): return {"ok": True, "version": VERSION}
 
+@app.get("/manifest.webmanifest")
+def manifest():
+    # PWA manifest: home-screen app keeps its own storage (login stays saved)
+    return JSONResponse({
+        "name": "CamLink Pro", "short_name": "CamLink",
+        "start_url": "/", "scope": "/", "display": "standalone",
+        "background_color": "#0b1026", "theme_color": "#0b1026",
+        "icons": [{"src": "/static/icon.svg", "sizes": "any",
+                   "type": "image/svg+xml", "purpose": "any"}]},
+        media_type="application/manifest+json")
+
 @app.get("/api/ice-servers")
 def ice_servers():
     servers = [{"urls": [u.strip() for u in os.environ.get(
@@ -169,7 +180,7 @@ def register(body: AuthIn, request: Request, db: Session = Depends(get_db)):
     owner = Owner(email=email, password_hash=hash_password(body.password), display_name=body.display_name[:120], last_login_at=now())
     db.add(owner); db.commit(); db.refresh(owner)
     audit(db, "owner_registered", owner_id=owner.id, ip=client_ip(request))
-    return {"token": make_jwt(owner.id), "email": email}
+    return {"token": make_jwt(owner.id), "email": email, "display_name": owner.display_name or "", "expires_in_days": JWT_DAYS}
 
 @app.post("/api/auth/login")
 def login(body: AuthIn, request: Request, db: Session = Depends(get_db)):
@@ -180,7 +191,14 @@ def login(body: AuthIn, request: Request, db: Session = Depends(get_db)):
         raise HTTPException(401, "Email বা password ভুল। আগে register না করে থাকলে আগে Register করুন / Wrong email or password")
     owner.last_login_at = now(); db.commit()
     audit(db, "owner_login", owner_id=owner.id, ip=client_ip(request))
-    return {"token": make_jwt(owner.id), "email": owner.email}
+    return {"token": make_jwt(owner.id), "email": owner.email, "display_name": owner.display_name or "", "expires_in_days": JWT_DAYS}
+
+@app.get("/api/me")
+def me(owner: Owner = Depends(current_owner)):
+    """Session check: 200 = saved login still valid (30-day JWT)."""
+    return {"id": owner.id, "email": owner.email,
+            "display_name": owner.display_name or "",
+            "last_login_at": owner.last_login_at.isoformat() if owner.last_login_at else None}
 
 # ---------- sessions (owner) ----------
 @app.post("/api/sessions")
