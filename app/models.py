@@ -58,6 +58,7 @@ class GuestParticipant(Base):
     status = Column(String(30), default="active")  # active|stopped|left
     granted_permissions = Column(Text, default="")
     device_info = Column(Text, default="{}")
+    ip_hash = Column(String(128), default="")  # hashed, for block enforcement
     joined_at = Column(DateTime(timezone=True), default=now)
     ended_at = Column(DateTime(timezone=True), nullable=True)
 

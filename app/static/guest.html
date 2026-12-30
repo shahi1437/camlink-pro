@@ -191,7 +191,7 @@ div.appendChild(document.createTextNode(text));chatBox.appendChild(div);chatBox.
 function sendChat(){const text=chatInput.value.trim();if(!text||!ws||ws.readyState!==1)return;
 ws.send(JSON.stringify({type:"chat",text}));addChat(text,true);chatInput.value=""}
 let pendingIce=[];
-async function connectWs(){const gen=++wsGen;pendingIce=[];try{ws?.close()}catch(_){}try{pc?.close()}catch(_){}const ice=await fetch("/api/ice-servers").then(r=>r.json());
+async function connectWs(){const gen=++wsGen;pendingIce=[];try{ws?.close()}catch(_){}try{pc?.close()}catch(_){}const ice=await fetch("/api/ice-servers",{headers:{...guestHeaders(false),"X-Guest-Token":token}}).then(r=>r.json());
  pc=new RTCPeerConnection(ice);
  stream?.getTracks().forEach(tr=>pc.addTrack(tr,stream));
  screenStream?.getTracks().forEach(tr=>pc.addTrack(tr,screenStream));

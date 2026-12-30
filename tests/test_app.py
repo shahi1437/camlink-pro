@@ -21,6 +21,9 @@ def owner_headers(email="owner@gmail.com"):
     assert r.status_code == 200, r.text
     return {"Authorization": "Bearer " + r.json()["token"]}
 
+def guest_headers(d):
+    return {"X-Participant-Id": str(d["participant_id"]), "X-Participant-Token": d["participant_token"]}
+
 def make_session(headers, perms=None):
     r = client.post("/api/sessions", headers=headers,
                     json={"title": "Test", "permissions": perms or ["camera", "microphone", "location", "files", "contacts", "device"],
@@ -56,10 +59,10 @@ def test_consent_flow_and_no_access_before_consent():
     s = make_session(h)
     token = s["guest_token"]
     info = client.get(f"/api/guest/{token}").json()
-    assert info["status"] == "invited" and info["granted_permissions"] == []
+    assert info["status"] == "invited" and "granted_permissions" not in info and "device_info" not in info
     # location before consent is refused
     r = client.post(f"/api/guest/{token}/location", json={"lat": 23.8, "lon": 90.4})
-    assert r.status_code == 403
+    assert r.status_code == 401  # no participant = no access
     # consent with subset only
     r = client.post(f"/api/guest/{token}/consent", json={
         "guest_name": "Guest", "granted_permissions": ["camera", "location", "files", "contacts", "device", "sms"],
@@ -68,41 +71,44 @@ def test_consent_flow_and_no_access_before_consent():
     d = r.json()
     assert d["status"] == "active" and "sms" not in d["granted_permissions"]
     assert "evil" not in d["device_info"]
-    # now location works
-    assert client.post(f"/api/guest/{token}/location", json={"lat": 23.8, "lon": 90.4}).status_code == 200
-    return h, s, token
+    # now location works with participant headers; invite token alone does not
+    assert client.post(f"/api/guest/{token}/location", json={"lat": 23.8, "lon": 90.4}).status_code == 401
+    assert client.post(f"/api/guest/{token}/location", headers=guest_headers(d), json={"lat": 23.8, "lon": 90.4}).status_code == 200
+    return h, s, token, guest_headers(d)
 
 def test_file_contacts_and_owner_download():
-    h, s, token = test_consent_flow_and_no_access_before_consent()
-    r = client.post(f"/api/guest/{token}/files", files={"file": ("photo.jpg", b"fakejpg", "image/jpeg")})
+    h, s, token, gh = test_consent_flow_and_no_access_before_consent()
+    r = client.post(f"/api/guest/{token}/files", headers=gh, files={"file": ("photo.jpg", b"\xff\xd8\xff\xe0fakejpg", "image/jpeg")})
     assert r.status_code == 200, r.text
     fid = r.json()["id"]
-    r = client.post(f"/api/guest/{token}/files", files={"file": ("evil.exe", b"x", "application/x-msdownload")})
+    r = client.post(f"/api/guest/{token}/files", headers=gh, files={"file": ("evil.exe", b"x", "application/x-msdownload")})
     assert r.status_code == 415
-    r = client.post(f"/api/guest/{token}/contacts", json={"contacts": [{"name": "Ma", "tel": "01", "email": ""}]})
+    r = client.post(f"/api/guest/{token}/contacts", headers=gh, json={"contacts": [{"name": "Ma", "tel": "01", "email": ""}]})
     assert r.json()["saved"] == 1
     detail = client.get(f"/api/sessions/{s['id']}", headers=h).json()
     assert detail["files"][0]["filename"] == "photo.jpg"
     assert detail["contacts"][0]["name"] == "Ma"
     assert detail["locations"][0]["lat"] == 23.8
     dl = client.get(f"/api/sessions/{s['id']}/files/{fid}", headers=h)
-    assert dl.status_code == 200 and dl.content == b"fakejpg"
+    assert dl.status_code == 200 and dl.content == b"\xff\xd8\xff\xe0fakejpg" and "attachment" in dl.headers["content-disposition"]
     # other owner cannot download
     h2 = owner_headers("other@gmail.com")
     assert client.get(f"/api/sessions/{s['id']}/files/{fid}", headers=h2).status_code == 403
 
 def test_permission_toggle_and_guest_stop_instant():
     h = owner_headers("d@gmail.com"); s = make_session(h); token = s["guest_token"]
-    client.post(f"/api/guest/{token}/consent", json={"granted_permissions": ["camera", "location"]})
-    r = client.post(f"/api/guest/{token}/permissions", json={"granted_permissions": ["camera"]})
+    d = client.post(f"/api/guest/{token}/consent", json={"granted_permissions": ["camera", "location"]}).json()
+    gh = guest_headers(d)
+    r = client.post(f"/api/guest/{token}/permissions", headers=gh, json={"granted_permissions": ["camera"]})
     assert r.json()["granted_permissions"] == ["camera"]
-    assert client.post(f"/api/guest/{token}/location", json={"lat": 1, "lon": 1}).status_code == 403
-    assert client.post(f"/api/guest/{token}/stop").json()["status"] == "stopped"
+    assert client.post(f"/api/guest/{token}/location", headers=gh, json={"lat": 1, "lon": 1}).status_code == 403
+    assert client.post(f"/api/guest/{token}/stop", headers=gh).json()["status"] == "stopped"
     assert client.get(f"/api/guest/{token}").status_code == 410
 
 def test_revoke_history_audit_qr_ice():
     h = owner_headers("e@gmail.com"); s = make_session(h)
-    assert client.get("/api/ice-servers").json()["iceServers"]
+    assert client.get("/api/ice-servers").status_code == 401
+    assert client.get("/api/ice-servers", headers=h).json()["iceServers"]
     qr = client.get(f"/api/sessions/{s['id']}/qr.svg", headers=h, params={"url": s["invite_url"]})
     assert qr.status_code == 200 and b"<svg" in qr.content
     assert client.post(f"/api/sessions/{s['id']}/revoke", headers=h).json()["status"] == "revoked"
@@ -114,11 +120,11 @@ def test_revoke_history_audit_qr_ice():
 
 def test_websocket_signaling_and_stop():
     h = owner_headers("f@gmail.com"); s = make_session(h); token = s["guest_token"]
-    client.post(f"/api/guest/{token}/consent", json={"granted_permissions": ["camera"]})
+    d = client.post(f"/api/guest/{token}/consent", json={"granted_permissions": ["camera"]}).json()
     jwt = h["Authorization"].split()[1]
     with client.websocket_connect(f"/ws/{s['id']}?role=owner&token={jwt}") as owner_ws:
         assert owner_ws.receive_json()["type"] == "status"
-        with client.websocket_connect(f"/ws/{s['id']}?role=guest&token={token}") as guest_ws:
+        with client.websocket_connect(f"/ws/{s['id']}?role=guest&token={token}&pid={d['participant_id']}&ptok={d['participant_token']}") as guest_ws:
             assert guest_ws.receive_json()["type"] == "status"
             assert owner_ws.receive_json()["type"] == "peer_joined"
             guest_ws.send_json({"type": "offer", "sdp": {"type": "offer", "sdp": "x"}})
@@ -146,7 +152,7 @@ def test_v11_pages_have_new_features():
     guest = client.get("/join/abc").text
     for marker in ["switchCamera", "toggleTorch", "recording", "setLang", "chat"]:
         assert marker in guest, marker
-    assert client.get("/health").json()["version"] == "3.0.0"
+    assert client.get("/health").json()["version"] == "3.0.1"
     assert client.get("/health").json()["otp_enabled"] is False
 
 def test_default_expiry_is_10_minutes():
@@ -168,10 +174,10 @@ def test_websocket_chat_and_recording_indicator_and_guest_joined():
     with client.websocket_connect(f"/ws/{s['id']}?role=owner&token={jwt}") as owner_ws:
         assert owner_ws.receive_json()["type"] == "status"
         # consent broadcasts status + guest_joined to the waiting owner
-        client.post(f"/api/guest/{token}/consent", json={"guest_name": "Rahim", "granted_permissions": ["camera"]})
+        d = client.post(f"/api/guest/{token}/consent", json={"guest_name": "Rahim", "granted_permissions": ["camera"]}).json()
         types = [owner_ws.receive_json()["type"] for _ in range(2)]
         assert "guest_joined" in types
-        with client.websocket_connect(f"/ws/{s['id']}?role=guest&token={token}") as guest_ws:
+        with client.websocket_connect(f"/ws/{s['id']}?role=guest&token={token}&pid={d['participant_id']}&ptok={d['participant_token']}") as guest_ws:
             assert guest_ws.receive_json()["type"] == "status"
             assert owner_ws.receive_json()["type"] == "peer_joined"
             guest_ws.send_json({"type": "chat", "text": "  আসসালামু আলাইকুম  "})
@@ -269,7 +275,7 @@ def test_admin_panel_auth_and_no_passwords():
 def test_admin_easy_owner_login():
     # v1.2.1: site owner just logs in normally (no key to copy)
     os.environ.pop("ADMIN_KEY", None)
-    os.environ.pop("ADMIN_EMAIL", None)  # default = owner's Gmail
+    os.environ["ADMIN_EMAIL"] = "shahidurrahmanshahi706@gmail.com"  # env only, no hardcoded default
     boss = owner_headers("shahidurrahmanshahi706@gmail.com")
     r = client.get("/api/admin/overview", headers=boss)
     assert r.status_code == 200, r.text
@@ -564,7 +570,7 @@ def test_v141_admin_mail_diagnostic_no_secrets(monkeypatch):
     assert r.status_code == 200, r.text
     d = r.json()
     assert d["mail_provider"] == "resend" and d["mail_configured"] is True
-    assert d["version"] == "3.0.0" and d["otp_enabled"] is False
+    assert d["version"] == "3.0.1" and d["otp_enabled"] is False
     assert "re_do-not-leak" not in r.text
 
 
@@ -716,7 +722,7 @@ def test_v200_multi_guest_up_to_3():
     assert r.json()["guests_remaining"] == 2
     info = client.get(f"/api/guest/{token}").json()
     assert info["status"] == "active" and info["guest_count"] == 2
-    assert [g["name"] for g in info["guests"]] == ["Rahim", "Karim", "Jamal"]
+    assert "guests" not in info  # guest list not leaked to link holders
 
 
 def test_v200_multi_guest_websocket_routing():
@@ -787,7 +793,7 @@ def test_v200_stats_config_health_og_pwa():
     assert d["permission_counts"].get("camera", 0) >= 1
     assert client.get("/api/stats").status_code == 401
     health = client.get("/health").json()
-    assert health["version"] == "3.0.0" and health["db"] == "sqlite"
+    assert health["version"] == "3.0.1" and health["db"] == "sqlite"
     assert health["max_guests"] == 3 and "turn_configured" in health
     cfg = client.get("/api/config").json()
     assert cfg["max_guests"] == 3 and cfg["db"] == "sqlite"
@@ -811,7 +817,7 @@ def test_v200_turn_env_and_redesign_markers(monkeypatch):
     monkeypatch.setenv("TURN_URL", "turn:turn.example.com:3478,turns:turn.example.com:5349")
     monkeypatch.setenv("TURN_USERNAME", "u1")
     monkeypatch.setenv("TURN_CREDENTIAL", "c1")
-    d = client.get("/api/ice-servers").json()
+    d = client.get("/api/ice-servers", headers=owner_headers("iceauth@gmail.com")).json()
     assert d["turn_configured"] is True
     turn = [x for x in d["iceServers"] if any(u.startswith("turn") for u in x["urls"])][0]
     assert turn["username"] == "u1" and len(turn["urls"]) == 2
@@ -825,3 +831,49 @@ def test_v200_turn_env_and_redesign_markers(monkeypatch):
     assert "camlink_theme" in guest and "X-Participant-Id" in guest
     admin = client.get("/admin").text
     assert "camlink_theme" in admin
+
+def test_v301_security_fixes():
+    from app.ratelimit import _hits; _hits.clear()
+    # headers + no docs
+    r = client.get("/")
+    assert r.headers["x-content-type-options"] == "nosniff"
+    assert "frame-ancestors 'none'" in r.headers["content-security-policy"]
+    assert client.get("/docs").status_code == 404
+    # host-header poisoning: evil host never appears in invite/reset links
+    h = owner_headers("sec301@gmail.com")
+    r = client.post("/api/sessions", headers={**h, "x-forwarded-host": "evil.example.com"},
+                    json={"permissions": ["camera", "location"], "waiting_room": True, "link_password": "pw123456"})
+    assert "evil.example.com" not in r.json()["invite_url"]
+    s = r.json(); token = s["guest_token"]
+    # wrong link password + waiting guest cannot use guest APIs
+    assert client.post(f"/api/guest/{token}/consent",
+                       json={"granted_permissions": ["camera", "location"], "link_password": "wrong"}).status_code == 401
+    d = client.post(f"/api/guest/{token}/consent",
+                    json={"guest_name": "Waiter", "granted_permissions": ["camera", "location"],
+                          "link_password": "pw123456"}).json()
+    assert d["waiting"] is True
+    gh = guest_headers(d)
+    assert client.post(f"/api/guest/{token}/location", headers=gh,
+                       json={"lat": 1, "lon": 1}).status_code == 403  # waiting room bypass blocked
+    # approve -> works; block -> token dead, same IP cannot rejoin with new name
+    gid = d["participant_id"]
+    assert client.post(f"/api/sessions/{s['id']}/guests/{gid}/approve", headers=h).status_code == 200
+    assert client.post(f"/api/guest/{token}/location", headers=gh,
+                       json={"lat": 1, "lon": 1}).status_code == 200
+    assert client.post(f"/api/sessions/{s['id']}/guests/{gid}/block", headers=h).status_code == 200
+    assert client.post(f"/api/guest/{token}/location", headers=gh,
+                       json={"lat": 1, "lon": 1}).status_code == 403
+    assert client.post(f"/api/guest/{token}/consent",
+                       json={"guest_name": "NewName", "granted_permissions": ["camera"],
+                             "link_password": "pw123456"}).status_code == 403
+    # blocked guest cannot be resurrected via approve
+    assert client.post(f"/api/sessions/{s['id']}/guests/{gid}/approve", headers=h).status_code == 409
+    # disguised upload (HTML as jpeg) rejected by magic sniff
+    s2 = make_session(h); t2 = s2["guest_token"]
+    d2 = client.post(f"/api/guest/{t2}/consent", json={"granted_permissions": ["files"]}).json()
+    r = client.post(f"/api/guest/{t2}/files", headers=guest_headers(d2),
+                    files={"file": ("x.jpg", b"<html><script>alert(1)</script>", "image/jpeg")})
+    assert r.status_code == 415
+    # QR for other url rejected
+    assert client.get(f"/api/sessions/{s2['id']}/qr.svg", headers=h,
+                      params={"url": "https://evil.example.com/join/abc"}).status_code == 422

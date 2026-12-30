@@ -23,9 +23,9 @@ from .mailer import (mail_configured, mail_provider, send_otp_email,
                      send_password_reset_email, otp_test_mode)
 
 log = logging.getLogger(__name__)
-from .ratelimit import rate_limit
+from .ratelimit import rate_limit, rate_limit_key, client_ip_from
 
-VERSION = "3.0.0"
+VERSION = "3.0.1"
 MAX_GUESTS = 3  # one invite link, up to 3 consented guests at once
 
 def otp_enabled() -> bool:
@@ -53,6 +53,7 @@ try:
                    "reset_token_hash": "VARCHAR(128)", "reset_expires_at": _TS,
                    "reset_last_sent_at": _TS, "auth_version": "INTEGER DEFAULT 0"},
         "link_sessions": {"max_guests": "INTEGER DEFAULT 3", "preset_guest_name": "VARCHAR(120)", "link_password_hash": "VARCHAR(512)", "waiting_room": "BOOLEAN DEFAULT FALSE"},
+        "guest_participants": {"ip_hash": "VARCHAR(128)"},
         "shared_files": {"participant_id": "INTEGER", "guest_name": "VARCHAR(120)"},
         "shared_contacts": {"participant_id": "INTEGER", "guest_name": "VARCHAR(120)"},
         "location_pings": {"participant_id": "INTEGER", "guest_name": "VARCHAR(120)"},
@@ -74,7 +75,22 @@ try:
                 _conn.execute(_text("UPDATE link_sessions SET max_guests = 3"))
 except Exception:
     log.exception("column migration failed (continuing; create_all already ran)")
-app = FastAPI(title="CamLink Pro", version=VERSION)
+app = FastAPI(title="CamLink Pro", version=VERSION, docs_url=None, redoc_url=None, openapi_url=None)
+
+@app.middleware("http")
+async def security_headers(request, call_next):
+    resp = await call_next(request)
+    resp.headers.setdefault("X-Content-Type-Options", "nosniff")
+    resp.headers.setdefault("X-Frame-Options", "DENY")
+    resp.headers.setdefault("Referrer-Policy", "no-referrer")
+    resp.headers.setdefault("Permissions-Policy", "camera=(self), microphone=(self), geolocation=(self)")
+    resp.headers.setdefault("Content-Security-Policy",
+        "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
+        "img-src 'self' data: blob:; media-src 'self' blob: data:; connect-src 'self' wss: ws:; "
+        "font-src 'self' data:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'")
+    if request.url.scheme == "https" or request.headers.get("x-forwarded-proto", "").split(",")[0].strip() == "https":
+        resp.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+    return resp
 app.mount("/static", StaticFiles(directory=Path(__file__).parent / "static"), name="static")
 
 # live websocket peers: session_id -> {peer_key: (websocket, loop)}
@@ -90,10 +106,7 @@ def audit(db, event, owner_id=None, session_id=None, detail="", ip=""):
     db.commit()
 
 def client_ip(request: Request) -> str:
-    fwd = request.headers.get("x-forwarded-for", "")
-    if fwd:
-        return fwd.split(",")[0].strip()
-    return request.client.host if request.client else ""
+    return client_ip_from(request)
 
 def owner_from_token(token: str, db: Session):
     """JWT -> Owner, honoring auth_version (password reset kills old logins)."""
@@ -205,25 +218,25 @@ async def broadcast(sid: int, msg: dict, exclude_role: str | None = None,
 
 # ---------- schemas ----------
 class AuthIn(BaseModel):
-    email: str; password: str = Field(min_length=8); display_name: str = ""
+    email: str = Field(max_length=255); password: str = Field(min_length=8, max_length=128); display_name: str = Field(default="", max_length=120)
 class OtpIn(BaseModel):
     email: str; otp: str = ""
 class CreateSessionIn(BaseModel):
-    title: str = "CamLink session"
+    title: str = Field(default="CamLink session", max_length=200)
     permissions: list[str] = ["camera", "microphone"]
     expiry_minutes: int = Field(default=10, ge=5, le=1440)
     max_guests: int = Field(default=MAX_GUESTS, ge=1, le=MAX_GUESTS)
-    preset_guest_name: str = ""
-    link_password: str = ""
+    preset_guest_name: str = Field(default="", max_length=120)
+    link_password: str = Field(default="", max_length=128)
     waiting_room: bool = False
 class ForgotIn(BaseModel):
     email: str
 class ResetIn(BaseModel):
-    token: str
-    password: str = Field(min_length=8)
+    token: str = Field(max_length=200)
+    password: str = Field(min_length=8, max_length=128)
 class ConsentIn(BaseModel):
-    guest_name: str = ""
-    link_password: str = ""
+    guest_name: str = Field(default="", max_length=120)
+    link_password: str = Field(default="", max_length=128)
     granted_permissions: list[str]
     device_info: dict = {}
 class PermissionsIn(BaseModel):
@@ -247,11 +260,21 @@ def home(): return page("owner.html")
 def admin_page(): return page("admin.html")
 
 def _base_url(request: Request) -> str:
-    proto = request.headers.get("x-forwarded-proto", request.url.scheme).split(",")[0].strip()
-    host = request.headers.get("x-forwarded-host", request.url.netloc).split(",")[0].strip()
-    if host.endswith(".onrender.com"):
-        proto = "https"
-    return f"{proto}://{host}"
+    # Host-header injection must never poison invite/reset links:
+    # only allowlisted hosts are used, everything else falls back.
+    fixed = os.environ.get("PUBLIC_BASE_URL", "").strip().rstrip("/")
+    if fixed:
+        return fixed
+    host = request.headers.get("x-forwarded-host", request.url.netloc).split(",")[-1].strip().lower()
+    allowed = {"camlink-pro.onrender.com", "localhost", "127.0.0.1", "testserver"}
+    allowed |= {h.strip().lower() for h in os.environ.get("ALLOWED_HOSTS", "").split(",") if h.strip()}
+    hostname = host.split(":")[0]
+    if hostname not in allowed:
+        return "https://camlink-pro.onrender.com"
+    if hostname.endswith(".onrender.com"):
+        return f"https://{host}"
+    proto = request.headers.get("x-forwarded-proto", request.url.scheme).split(",")[-1].strip()
+    return f"{proto if proto in ('http', 'https') else 'https'}://{host}"
 
 @app.get("/join/{token}", response_class=HTMLResponse)
 def join_page(token: str, request: Request, db: Session = Depends(get_db)):
@@ -319,7 +342,17 @@ def manifest():
         media_type="application/manifest+json")
 
 @app.get("/api/ice-servers")
-def ice_servers():
+def ice_servers(request: Request, authorization: str = Header(default=""),
+                db: Session = Depends(get_db)):
+    # TURN credentials are paid-bandwidth secrets: owner login or a
+    # consented guest participant only, never anonymous.
+    token = authorization.removeprefix("Bearer ").strip()
+    if not (token and owner_from_token(token, db)):
+        gtok = request.headers.get("x-guest-token", "")
+        s = db.query(LinkSession).filter_by(guest_token_hash=hash_token(gtok)).first() if gtok else None
+        part = _participant(db, s, request) if s else None
+        if not part or part.status not in ("active", "waiting"):
+            raise HTTPException(401, "Login required / লগইন করুন")
     """STUN always; TURN when env is set (needed on strict mobile NATs).
     Free TURN: Metered Open Relay (metered.ca, free tier, no card) or
     self-host coturn. Set TURN_URL (comma list ok, turn:/turns:),
@@ -462,6 +495,7 @@ def resend_otp(body: OtpIn, request: Request, db: Session = Depends(get_db)):
 def login(body: AuthIn, request: Request, db: Session = Depends(get_db)):
     rate_limit(request, "auth", 60)
     email = _real_email_or_422(body.email)
+    rate_limit_key("login-email", email, 10, 600)
     owner = db.query(Owner).filter_by(email=email).first()
     if not owner or not verify_password(body.password, owner.password_hash):
         audit(db, "login_failed", owner_id=owner.id if owner else None, ip=client_ip(request))
@@ -612,6 +646,9 @@ async def approve_guest(sid:int,gid:int,owner:Owner=Depends(current_owner),db:Se
     if s.owner_id!=owner.id: raise HTTPException(403,"Not your session")
     part=db.get(GuestParticipant,gid)
     if not part or part.session_id!=sid: raise HTTPException(404,"Guest not found")
+    if part.status!="waiting": raise HTTPException(409,"Guest waiting room-e nai")
+    if db.query(GuestParticipant).filter_by(session_id=sid,status="active").count()>=int(s.max_guests or MAX_GUESTS):
+        raise HTTPException(409,"Guest full")
     part.status="active"; db.commit(); _sync_session_granted(db,s); db.commit()
     await broadcast(sid,{"type":"approved","guest_id":gid},only_key=guest_key(gid))
     await broadcast(sid,{"type":"guest_joined","guest_id":gid,"guest_name":part.name})
@@ -622,7 +659,8 @@ async def block_guest(sid:int,gid:int,owner:Owner=Depends(current_owner),db:Sess
     if s.owner_id!=owner.id: raise HTTPException(403,"Not your session")
     part=db.get(GuestParticipant,gid)
     if not part or part.session_id!=sid: raise HTTPException(404,"Guest not found")
-    part.status="blocked"; part.ended_at=now(); db.commit()
+    if part.status not in ("active","waiting"): raise HTTPException(409,"Guest active na")
+    part.status="blocked"; part.ended_at=now(); db.commit(); _sync_session_granted(db,s); db.commit()
     await broadcast(sid,{"type":"blocked","guest_id":gid},only_key=guest_key(gid))
     await broadcast(sid,{"type":"guest_left","guest_id":gid,"guest_name":part.name,"by":"owner"},exclude_key=guest_key(gid))
     return {"ok":True}
@@ -630,7 +668,9 @@ async def block_guest(sid:int,gid:int,owner:Owner=Depends(current_owner),db:Sess
 def session_qr(sid: int, url: str, owner: Owner = Depends(current_owner), db: Session = Depends(get_db)):
     s = session_or_404(db, sid)
     if s.owner_id != owner.id: raise HTTPException(403, "Not your session")
-    if "/join/" not in url: raise HTTPException(422, "QR url must be the invite url")
+    m = re.search(r"/join/([A-Za-z0-9_-]+)$", url.split("?")[0])
+    if not m or not hmac.compare_digest(hash_token(m.group(1)), s.guest_token_hash):
+        raise HTTPException(422, "QR url must be this session's invite url")
     import segno
     buf = io.BytesIO()
     segno.make(url, error="m").save(buf, kind="svg", scale=6)
@@ -645,7 +685,10 @@ def download_file(sid: int, fid: int, owner: Owner = Depends(current_owner), db:
     path = UPLOAD_DIR / f.stored_name
     if not path.exists(): raise HTTPException(404, "File missing on server")
     audit(db, "file_downloaded", owner.id, sid, f.filename)
-    return FileResponse(path, filename=f.filename, media_type=f.content_type)
+    return FileResponse(path, filename=f.filename, media_type="application/octet-stream",
+                        headers={"Content-Disposition": f'attachment; filename="{f.filename}"',
+                                 "X-Content-Type-Options": "nosniff",
+                                 "Content-Security-Policy": "sandbox"})
 
 @app.get("/api/stats")
 def owner_stats(owner: Owner = Depends(current_owner), db: Session = Depends(get_db)):
@@ -694,8 +737,8 @@ def require_admin(request: Request, authorization: str = Header(default=""),
     if token:
         owner = owner_from_token(token, db)
         if owner:
-            admin_email = os.environ.get("ADMIN_EMAIL", "shahidurrahmanshahi706@gmail.com").strip().lower()
-            if owner.email.strip().lower() == admin_email:
+            admin_email = os.environ.get("ADMIN_EMAIL", "").strip().lower()
+            if admin_email and owner.email.strip().lower() == admin_email:
                 return True
             raise HTTPException(403, "এই account admin না / This account is not the site admin")
     # Fallback: ADMIN_KEY header (unchanged).
@@ -783,6 +826,16 @@ def _participant(db, s: LinkSession, request: Request | None,
         raise HTTPException(401, "Guest session ঠিক নাই — page reload করুন / Invalid guest participant")
     return part
 
+def _require_active_participant(db, s, request):
+    """Guest actions need a consented, owner-approved (active) participant.
+    Invite-token alone (legacy fallback) can no longer stop/upload/locate."""
+    part = _participant(db, s, request)
+    if not part:
+        raise HTTPException(401, "Guest session thik nai — page reload korun / Participant required")
+    if part.status != "active":
+        raise HTTPException(403, "Owner accept na korle hobe na / Not approved yet")
+    return part
+
 def _granted_of(s: LinkSession, part) -> list[str]:
     src = part.granted_permissions if part else s.granted_permissions
     return [x for x in (src or "").split(",") if x]
@@ -801,21 +854,36 @@ def guest_info(token: str, request: Request, db: Session = Depends(get_db)):
     rate_limit(request, "join", 30)
     s = guest_session(db, token)
     owner = db.get(Owner, s.owner_id)
-    return session_dict(s, owner, db)
+    d = session_dict(s, owner, db)
+    # Pre-consent view: only what the consent screen needs. Never leak
+    # other guests, device info, or granted permissions to link holders.
+    return {k: d[k] for k in ("id", "title", "status", "owner_name",
+            "requested_permissions", "expires_at", "max_guests",
+            "guest_count", "preset_guest_name", "waiting_room",
+            "password_required")}
 
 @app.post("/api/guest/{token}/consent")
 async def guest_consent(token: str, body: ConsentIn, request: Request, db: Session = Depends(get_db)):
     rate_limit(request, "join", 30)
     s = guest_session(db, token)
-    if getattr(s, "link_password_hash", None) and not verify_password(body.link_password or "", s.link_password_hash):
-        raise HTTPException(401, "Link password vul / Wrong link password")
-    if body.guest_name.strip() and db.query(GuestParticipant).filter_by(session_id=s.id, status="blocked", name=body.guest_name.strip()[:120]).first():
+    if aware(s.expires_at) < now():
+        raise HTTPException(410, "Invite link-er meyad shesh / Invite link expired")
+    if getattr(s, "link_password_hash", None):
+        rate_limit_key("link-pw", str(s.id), 8, 600)
+        if not verify_password(body.link_password or "", s.link_password_hash):
+            raise HTTPException(401, "Link password vul / Wrong link password")
+    ip_hash = hash_token(client_ip(request))
+    blocked = db.query(GuestParticipant).filter_by(session_id=s.id, status="blocked").all()
+    if any((b.ip_hash and hmac.compare_digest(b.ip_hash, ip_hash)) or
+           (body.guest_name.strip() and b.name == body.guest_name.strip()[:120]) for b in blocked):
         raise HTTPException(403, "Apnake block kora hoyeche / You are blocked from this session")
     requested = set(s.requested_permissions.split(","))
     granted = [p for p in body.granted_permissions if p in requested and p in ALLOWED_PERMISSIONS]
     if not granted:
         raise HTTPException(422, "Please allow at least one item, or close this page to decline")
-    active = db.query(GuestParticipant).filter_by(session_id=s.id, status="active").count()
+    active = db.query(GuestParticipant).filter(
+        GuestParticipant.session_id == s.id,
+        GuestParticipant.status.in_(("active", "waiting"))).count()
     if active >= int(s.max_guests or MAX_GUESTS):
         raise HTTPException(409, f"এই link-এ এখন {s.max_guests or MAX_GUESTS} জন guest আছেন — জায়গা খালি নাই, পরে আবার চেষ্টা করুন / This invite is full")
     device_info = {k: str(v)[:200] for k, v in body.device_info.items()
@@ -824,7 +892,7 @@ async def guest_consent(token: str, body: ConsentIn, request: Request, db: Sessi
     waiting = bool(getattr(s, "waiting_room", False))
     part = GuestParticipant(session_id=s.id, name=(body.guest_name or getattr(s,"preset_guest_name","") or "")[:120],
                             token_hash=hash_token(ptok), status="waiting" if waiting else "active",
-                            granted_permissions=",".join(granted),
+                            granted_permissions=",".join(granted), ip_hash=ip_hash,
                             device_info=json.dumps(device_info if "device" in granted else {}))
     db.add(part)
     s.guest_name = body.guest_name[:120] or s.guest_name
@@ -847,14 +915,10 @@ async def guest_consent(token: str, body: ConsentIn, request: Request, db: Sessi
 @app.post("/api/guest/{token}/permissions")
 async def guest_permissions(token: str, body: PermissionsIn, request: Request, db: Session = Depends(get_db)):
     s = guest_session(db, token)
-    part = _participant(db, s, request)
+    part = _require_active_participant(db, s, request)
     requested = set(s.requested_permissions.split(","))
-    granted = [p for p in body.granted_permissions if p in requested]
-    if part:
-        part.granted_permissions = ",".join(granted)
-    else:  # legacy call without participant headers: apply to active guests
-        for x in db.query(GuestParticipant).filter_by(session_id=s.id, status="active").all():
-            x.granted_permissions = ",".join(granted)
+    granted = [p for p in body.granted_permissions if p in requested and p in ALLOWED_PERMISSIONS]
+    part.granted_permissions = ",".join(granted)
     db.commit(); _sync_session_granted(db, s); db.commit()
     audit(db, "guest_permissions_changed", s.owner_id, s.id,
           f"guest#{part.id if part else 0}: {','.join(granted)}")
@@ -869,16 +933,14 @@ async def guest_stop(token: str, request: Request, db: Session = Depends(get_db)
     when the last active guest stops (or a legacy no-participant stop)."""
     s = guest_session(db, token)
     part = _participant(db, s, request)
-    if part and part.status == "active":
+    if not part:
+        raise HTTPException(401, "Guest session thik nai / Participant required")
+    if part.status in ("active", "waiting"):
         part.status = "stopped"; part.ended_at = now(); db.commit()
         audit(db, "guest_stopped_self", s.owner_id, s.id, f"guest#{part.id} {part.name}")
         await broadcast(s.id, {"type": "guest_left", "guest_id": part.id,
                                "guest_name": part.name, "by": "guest"},
                         exclude_key=guest_key(part.id))
-    if not part:  # legacy stop without participant headers ends everyone
-        db.query(GuestParticipant).filter_by(session_id=s.id, status="active").update(
-            {"status": "stopped", "ended_at": now()})
-        db.commit()
     remaining = db.query(GuestParticipant).filter_by(session_id=s.id, status="active").count()
     _sync_session_granted(db, s)
     if remaining == 0:
@@ -893,8 +955,9 @@ async def guest_stop(token: str, request: Request, db: Session = Depends(get_db)
 
 @app.post("/api/guest/{token}/location")
 async def guest_location(token: str, body: LocationIn, request: Request, db: Session = Depends(get_db)):
+    rate_limit(request, "guest-action", 120)
     s = guest_session(db, token)
-    part = _participant(db, s, request)
+    part = _require_active_participant(db, s, request)
     if "location" not in _granted_of(s, part):
         raise HTTPException(403, "Location was not allowed by guest")
     if not (-90 <= body.lat <= 90 and -180 <= body.lon <= 180):
@@ -910,8 +973,9 @@ async def guest_location(token: str, body: LocationIn, request: Request, db: Ses
 
 @app.post("/api/guest/{token}/contacts")
 async def guest_contacts(token: str, body: ContactsIn, request: Request, db: Session = Depends(get_db)):
+    rate_limit(request, "guest-action", 30)
     s = guest_session(db, token)
-    part = _participant(db, s, request)
+    part = _require_active_participant(db, s, request)
     if "contacts" not in _granted_of(s, part):
         raise HTTPException(403, "Contacts were not allowed by guest")
     name = part.name if part else s.guest_name
@@ -930,15 +994,38 @@ async def guest_contacts(token: str, body: ContactsIn, request: Request, db: Ses
 
 @app.post("/api/guest/{token}/files")
 async def guest_upload(token: str, request: Request, file: UploadFile = File(...), db: Session = Depends(get_db)):
+    rate_limit(request, "guest-upload", 20)
     s = guest_session(db, token)
-    part = _participant(db, s, request)
+    part = _require_active_participant(db, s, request)
     if "files" not in _granted_of(s, part):
         raise HTTPException(403, "File sharing was not allowed by guest")
-    if not (file.content_type or "").startswith(ALLOWED_FILE_TYPES):
+    ct = (file.content_type or "").lower()
+    if ct == "image/svg+xml" or not ct.startswith(ALLOWED_FILE_TYPES):
         raise HTTPException(415, "Only image/video/audio/pdf/text files the guest selects")
-    data = await file.read()
-    if len(data) > MAX_FILE_MB * 1024 * 1024:
-        raise HTTPException(413, f"File too large, max {MAX_FILE_MB} MB")
+    chunks, total = [], 0
+    while True:  # stream with cap; never load unbounded upload into memory
+        chunk = await file.read(1024 * 1024)
+        if not chunk:
+            break
+        total += len(chunk)
+        if total > MAX_FILE_MB * 1024 * 1024:
+            raise HTTPException(413, f"File too large, max {MAX_FILE_MB} MB")
+        chunks.append(chunk)
+    data = b"".join(chunks)
+    # Magic-byte sniff: declared type must match content (no disguised HTML/SVG/exe)
+    head = data[:16]
+    sniff_ok = (
+        (ct.startswith("image/jpeg") and head[:3] == b"\xff\xd8\xff") or
+        (ct.startswith("image/png") and head[:8] == b"\x89PNG\r\n\x1a\n") or
+        (ct.startswith("image/gif") and head[:6] in (b"GIF87a", b"GIF89a")) or
+        (ct.startswith("image/webp") and head[:4] == b"RIFF" and head[8:12] == b"WEBP") or
+        (ct.startswith("video/mp4") and head[4:8] == b"ftyp") or
+        (ct.startswith("video/webm") and head[:4] == b"\x1a\x45\xdf\xa3") or
+        (ct.startswith("audio/") and (head[:3] == b"ID3" or head[:4] in (b"RIFF", b"OggS") or head[4:8] == b"ftyp" or head[:2] == b"\xff\xfb")) or
+        (ct.startswith("application/pdf") and head[:5] == b"%PDF-") or
+        (ct.startswith("text/plain") and b"<" not in data[:512].lower().replace(b" ", b"")[:64] and b"\x00" not in data[:4096]))
+    if not sniff_ok:
+        raise HTTPException(415, "File type mile na / File content does not match its type")
     safe = re.sub(r"[^A-Za-z0-9._-]", "_", Path(file.filename or "file").name)[:120]
     stored = f"{s.id}_{new_token()[:12]}_{safe}"
     (UPLOAD_DIR / stored).write_bytes(data)
@@ -958,7 +1045,7 @@ async def ws_signaling(websocket: WebSocket, sid: int, role: str, token: str,
                        pid: str = "", ptok: str = ""):
     db = next(get_db())
     my_key = None
-    guest_id, guest_name = 0, ""
+    guest_id, guest_name, guest_status = 0, "", "active"
     try:
         s = db.get(LinkSession, sid)
         if not s or role not in ("owner", "guest"):
@@ -970,21 +1057,16 @@ async def ws_signaling(websocket: WebSocket, sid: int, role: str, token: str,
         else:
             if hash_token(token) != s.guest_token_hash or s.status != "active":
                 await websocket.close(code=4401); return
-            if pid or ptok:
+            part = None
+            try:
+                part = db.get(GuestParticipant, int(pid))
+            except (TypeError, ValueError):
                 part = None
-                try:
-                    part = db.get(GuestParticipant, int(pid))
-                except (TypeError, ValueError):
-                    part = None
-                if not part or part.session_id != sid or part.status not in ("active","waiting") or \
-                        not hmac.compare_digest(hash_token(ptok), part.token_hash):
-                    await websocket.close(code=4401); return
-                guest_id, guest_name = part.id, part.name or ""
-            else:  # legacy single-guest socket: attach to latest active guest
-                part = (db.query(GuestParticipant).filter_by(session_id=sid, status="active")
-                        .order_by(GuestParticipant.id.desc()).first())
-                if part:
-                    guest_id, guest_name = part.id, part.name or ""
+            if not part or part.session_id != sid or part.status not in ("active", "waiting") or \
+                    not ptok or not hmac.compare_digest(hash_token(ptok), part.token_hash):
+                await websocket.close(code=4401); return
+            guest_id, guest_name = part.id, part.name or ""
+            guest_status = part.status
             my_key = guest_key(guest_id)
         await websocket.accept()
         session_snapshot = session_dict(s, None, db)
@@ -996,8 +1078,27 @@ async def ws_signaling(websocket: WebSocket, sid: int, role: str, token: str,
                               "guest_id": guest_id, "guest_name": guest_name},
                         exclude_key=my_key)
         while True:
-            msg = await websocket.receive_json()
+            raw = await websocket.receive_text()
+            if len(raw) > 2_500_000:  # cap chat_image/voice_note payloads
+                await websocket.close(code=4409); return
+            try:
+                msg = json.loads(raw)
+            except Exception:
+                continue
+            if not isinstance(msg, dict):
+                continue
             mtype = msg.get("type")
+            # Waiting-room guests: no signaling/chat/media until owner approves.
+            # Re-check status so approval/block takes effect on live socket.
+            if role == "guest" and mtype not in ("ping", "stop"):
+                db3 = SessionLocal()
+                try:
+                    p3 = db3.get(GuestParticipant, guest_id)
+                    guest_status = p3.status if p3 else "blocked"
+                finally:
+                    db3.close()
+                if guest_status != "active":
+                    continue
             if mtype == "ping":
                 await websocket.send_json({"type": "pong"}); continue
             if mtype == "chat":
@@ -1010,7 +1111,26 @@ async def ws_signaling(websocket: WebSocket, sid: int, role: str, token: str,
                 # every guest must always see when the owner records
                 await broadcast(sid, {"type": "recording", "on": bool(msg.get("on")),
                                       "from": "owner"}, only_guests=True)
-            elif mtype in ("offer", "answer", "ice", "permissions", "status", "reaction", "voice_note", "chat_image", "mute_request", "battery", "subtitle"):
+            elif mtype in ("offer", "answer", "ice", "reaction", "voice_note", "chat_image", "mute_request", "battery", "subtitle"):
+                if mtype == "mute_request" and role != "owner":
+                    continue
+                if mtype in ("chat_image", "voice_note"):
+                    data = str(msg.get("data", ""))
+                    ok_prefix = ("data:image/jpeg", "data:image/png", "data:image/webp", "data:image/gif") \
+                        if mtype == "chat_image" else ("data:audio/",)
+                    if not data.startswith(ok_prefix) or len(data) > 2_000_000:
+                        continue
+                    msg = {"type": mtype, "data": data}
+                elif mtype == "reaction":
+                    msg = {"type": mtype, "emoji": str(msg.get("emoji", ""))[:8]}
+                elif mtype == "battery":
+                    msg = {"type": mtype, "level": msg.get("level"), "charging": bool(msg.get("charging"))}
+                elif mtype == "subtitle":
+                    msg = {"type": mtype, "text": str(msg.get("text", ""))[:500]}
+                elif mtype == "mute_request":
+                    msg = {"type": mtype, "guest_id": msg.get("guest_id")}
+                else:  # offer/answer/ice: keep only SDP/candidate fields
+                    msg = {k: msg[k] for k in ("type", "sdp", "candidate", "guest_id") if k in msg}
                 if role == "guest":
                     # guest signaling goes to the owner, stamped with guest_id
                     await broadcast(sid, {**msg, "from": "guest", "guest_id": guest_id,
