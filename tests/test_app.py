@@ -2,7 +2,8 @@ import os, tempfile
 os.environ["DATABASE_URL"] = f"sqlite:///{tempfile.mkdtemp()}/test.db"
 os.environ["UPLOAD_DIR"] = tempfile.mkdtemp()
 os.environ["CAMLINK_SECRET"] = "test-secret"
-os.environ["OTP_TEST_MODE"] = "1"  # OTP returned as test_otp, no real mail
+os.environ["OTP_TEST_MODE"] = "1"  # only used when a test sets OTP_ENABLED=1; OTP is OFF by default
+os.environ.pop("OTP_ENABLED", None)  # v1.5.0 default: simple register/login, no OTP
 os.environ["EMAIL_DNS_CHECK"] = "0"  # no network DNS in tests
 
 from fastapi.testclient import TestClient
@@ -145,7 +146,8 @@ def test_v11_pages_have_new_features():
     guest = client.get("/join/abc").text
     for marker in ["switchCamera", "toggleTorch", "recording", "setLang", "chat"]:
         assert marker in guest, marker
-    assert client.get("/health").json()["version"] == "1.4.0"
+    assert client.get("/health").json()["version"] == "1.5.0"
+    assert client.get("/health").json()["otp_enabled"] is False
 
 def test_default_expiry_is_10_minutes():
     from datetime import datetime
@@ -367,7 +369,7 @@ def test_v140_fake_email_blocked():
     # real-looking emails are NOT blocked (incl. owner's + university)
     for email in ["rahim.uddin@gmail.com", "shahi2305341437@diu.edu.bd"]:
         r = client.post("/api/auth/register", json={"email": email, "password": "password123"})
-        assert r.status_code == 200 and r.json()["otp_required"], (email, r.text)
+        assert r.status_code == 200 and r.json()["token"] and not r.json()["otp_required"], (email, r.text)
     # MX check logic: no-MX domain blocked, MX domain passes (mocked DNS)
     from app import emailcheck
     orig = emailcheck._mx_ok
@@ -388,6 +390,13 @@ def test_v140_fake_email_blocked():
 
 def test_v140_otp_verification_flow():
     from app.ratelimit import _hits; _hits.clear()  # suite shares one IP bucket
+    os.environ["OTP_ENABLED"] = "1"  # OTP path kept for later, opt-in only
+    try:
+        _otp_flow_body()
+    finally:
+        os.environ.pop("OTP_ENABLED", None)
+
+def _otp_flow_body():
     email = "otpuser@gmail.com"
     r = client.post("/api/auth/register", json={"email": email, "password": "password123", "display_name": "OTP User"})
     assert r.status_code == 200, r.text
@@ -424,6 +433,13 @@ def test_v140_otp_verification_flow():
 
 def test_v140_otp_expiry_attempts_and_smtp_pending():
     from app.ratelimit import _hits; _hits.clear()  # suite shares one IP bucket
+    os.environ["OTP_ENABLED"] = "1"
+    try:
+        _otp_expiry_body()
+    finally:
+        os.environ.pop("OTP_ENABLED", None)
+
+def _otp_expiry_body():
     from datetime import timedelta
     from app.main import SessionLocal
     from app.models import Owner, now
@@ -444,7 +460,8 @@ def test_v140_otp_expiry_attempts_and_smtp_pending():
     assert client.post("/api/auth/verify-otp", json={"email": email2, "otp": otp2}).status_code == 429
     # SMTP not configured + no test mode -> clear Bangla 503, no fake send, no OTP leaked
     saved = {k: os.environ.pop(k, None) for k in
-             ["OTP_TEST_MODE", "SMTP_HOST", "SMTP_USER", "SMTP_PASS"]}
+             ["OTP_TEST_MODE", "SMTP_HOST", "SMTP_USER", "SMTP_PASS",
+              "RESEND_API_KEY", "BREVO_API_KEY", "MAIL_FROM", "SMTP_FROM"]}
     try:
         r = client.post("/api/auth/register", json={"email": "nosmtp@gmail.com", "password": "password123"})
         assert r.status_code == 503 and "OTP mail setup এখনো হয়নি" in r.json()["detail"], r.text
@@ -452,6 +469,147 @@ def test_v140_otp_expiry_attempts_and_smtp_pending():
         db = SessionLocal()
         assert db.query(Owner).filter_by(email="nosmtp@gmail.com").first() is None
         db.close()
+    finally:
+        for k, v in saved.items():
+            if v is not None:
+                os.environ[k] = v
+
+
+def test_v141_https_mail_providers(monkeypatch):
+    """Render free blocks SMTP: Resend/Brevo HTTPS first, SMTP fallback."""
+    import io, json, urllib.error
+    from app import mailer
+    for k in ["RESEND_API_KEY", "BREVO_API_KEY", "MAIL_FROM",
+              "SMTP_HOST", "SMTP_USER", "SMTP_PASS", "SMTP_FROM", "SMTP_PORT"]:
+        monkeypatch.delenv(k, raising=False)
+    assert mailer.mail_provider() == "none" and not mailer.mail_configured()
+
+    calls = []
+    class FakeResp:
+        status = 200
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+    def fake_urlopen(req, timeout=None):
+        calls.append((req, timeout)); return FakeResp()
+    monkeypatch.setattr(mailer.urllib.request, "urlopen", fake_urlopen)
+
+    # Resend wins over Brevo+SMTP; default sender onboarding@resend.dev
+    monkeypatch.setenv("RESEND_API_KEY", "re_secret123")
+    monkeypatch.setenv("BREVO_API_KEY", "brevo-secret")
+    monkeypatch.setenv("SMTP_HOST", "smtp.gmail.com")
+    monkeypatch.setenv("SMTP_USER", "me@gmail.com"); monkeypatch.setenv("SMTP_PASS", "x")
+    assert mailer.mail_provider() == "resend" and mailer.mail_configured()
+    mailer.send_otp_email("user@gmail.com", "123456")
+    req, timeout = calls[-1]
+    assert req.full_url == "https://api.resend.com/emails" and timeout
+    assert req.get_header("Authorization") == "Bearer re_secret123"
+    body = json.loads(req.data)
+    assert body["from"] == "onboarding@resend.dev" and body["to"] == ["user@gmail.com"]
+    assert "123456" in body["subject"] and "123456" in body["text"]
+
+    # MAIL_FROM overrides Resend sender
+    monkeypatch.setenv("MAIL_FROM", "CamLink Pro <otp@mydomain.com>")
+    mailer.send_otp_email("user@gmail.com", "123456")
+    assert json.loads(calls[-1][0].data)["from"] == "CamLink Pro <otp@mydomain.com>"
+
+    # Brevo next: sender from MAIL_FROM (bare email), api-key header
+    monkeypatch.delenv("RESEND_API_KEY")
+    assert mailer.mail_provider() == "brevo" and mailer.mail_configured()
+    mailer.send_otp_email("user@gmail.com", "654321")
+    req, _ = calls[-1]
+    assert req.full_url == "https://api.brevo.com/v3/smtp/email"
+    assert req.get_header("Api-key") == "brevo-secret"
+    body = json.loads(req.data)
+    assert body["sender"]["email"] == "otp@mydomain.com"
+    assert body["to"] == [{"email": "user@gmail.com"}] and "654321" in body["textContent"]
+
+    # Brevo key without sender -> not configured as brevo (falls to SMTP)
+    monkeypatch.delenv("MAIL_FROM")
+    assert mailer.mail_provider() == "smtp"
+
+    # HTTP error: clear message, secret never leaks
+    monkeypatch.setenv("RESEND_API_KEY", "re_secret123")
+    def boom(req, timeout=None):
+        raise urllib.error.HTTPError(req.full_url, 403, "Forbidden", {},
+                                     io.BytesIO(b'{"message":"only owner email re_secret123"}'))
+    monkeypatch.setattr(mailer.urllib.request, "urlopen", boom)
+    try:
+        mailer.send_otp_email("other@gmail.com", "123456"); assert False
+    except mailer.MailError as e:
+        assert "Resend" in str(e) and "403" in str(e) and "re_secret123" not in str(e)
+
+    # SMTP fallback: Gmail App Password spaces stripped
+    monkeypatch.delenv("RESEND_API_KEY"); monkeypatch.delenv("BREVO_API_KEY")
+    monkeypatch.setenv("SMTP_PASS", "abcd efgh ijkl mnop")
+    seen = {}
+    class FakeSMTP:
+        def __init__(self, host, port, timeout=None): seen["host"] = host
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def ehlo(self): pass
+        def starttls(self, context=None): pass
+        def login(self, user, password): seen["login"] = (user, password)
+        def send_message(self, msg): seen["to"] = msg["To"]
+    monkeypatch.setattr(mailer.smtplib, "SMTP", FakeSMTP)
+    assert mailer.mail_provider() == "smtp"
+    mailer.send_otp_email("user@gmail.com", "123456")
+    assert seen["login"] == ("me@gmail.com", "abcdefghijklmnop")
+    assert seen["to"] == "user@gmail.com"
+
+
+def test_v141_admin_mail_diagnostic_no_secrets(monkeypatch):
+    monkeypatch.setenv("ADMIN_KEY", "diag-admin-key")
+    monkeypatch.setenv("RESEND_API_KEY", "re_do-not-leak")
+    r = client.get("/api/admin/overview", headers={"X-Admin-Key": "diag-admin-key"})
+    assert r.status_code == 200, r.text
+    d = r.json()
+    assert d["mail_provider"] == "resend" and d["mail_configured"] is True
+    assert d["version"] == "1.5.0" and d["otp_enabled"] is False
+    assert "re_do-not-leak" not in r.text
+
+
+def test_v150_simple_default_no_otp():
+    from app.ratelimit import _hits; _hits.clear()
+    os.environ.pop("OTP_ENABLED", None)  # default OFF, even with no mail setup
+    saved = {k: os.environ.pop(k, None) for k in
+             ["RESEND_API_KEY", "BREVO_API_KEY", "SMTP_HOST", "SMTP_USER", "SMTP_PASS"]}
+    try:
+        # register directly creates a verified account + token, no OTP step
+        r = client.post("/api/auth/register", json={
+            "email": "simple150@gmail.com", "password": "password123", "display_name": "Simple"})
+        assert r.status_code == 200, r.text
+        d = r.json()
+        assert d["token"] and d["otp_required"] is False and "test_otp" not in d
+        h = {"Authorization": "Bearer " + d["token"]}
+        assert client.get("/api/me", headers=h).status_code == 200
+        # duplicate register -> 409 login hint; login direct
+        assert client.post("/api/auth/register", json={
+            "email": "simple150@gmail.com", "password": "password123"}).status_code == 409
+        r = client.post("/api/auth/login", json={"email": "simple150@gmail.com", "password": "password123"})
+        assert r.status_code == 200 and r.json()["token"] and r.json()["otp_required"] is False
+        # fake/disposable email still blocked
+        r = client.post("/api/auth/register", json={"email": "x@mailinator.com", "password": "password123"})
+        assert r.status_code == 422 and "আসল email দাও" in r.json()["detail"]
+        # OTP endpoints say OTP is off, just login
+        assert client.post("/api/auth/verify-otp", json={"email": "simple150@gmail.com", "otp": "123456"}).status_code == 409
+        assert client.post("/api/auth/resend-otp", json={"email": "simple150@gmail.com"}).status_code == 409
+        # old stuck unverified account (from OTP days) logs in directly + auto-verified
+        from app.main import SessionLocal
+        from app.models import Owner
+        from app.security import hash_password as _hp
+        db = SessionLocal()
+        db.add(Owner(email="stuck150@gmail.com", password_hash=_hp("password123"),
+                     display_name="Stuck", email_verified=False))
+        db.commit(); db.close()
+        r = client.post("/api/auth/login", json={"email": "stuck150@gmail.com", "password": "password123"})
+        assert r.status_code == 200 and r.json()["token"], r.text
+        db = SessionLocal()
+        assert db.query(Owner).filter_by(email="stuck150@gmail.com").first().email_verified
+        db.close()
+        # UI: OTP card hidden by default, shown only on otp_required
+        owner = client.get("/").text
+        assert 'id="otpCard" hidden' in owner and "d.otp_required" in owner
+        assert "otpCard.hidden=true;authMsg" in owner
     finally:
         for k, v in saved.items():
             if v is not None:

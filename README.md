@@ -1,4 +1,4 @@
-# CamLink Pro v1.4.0
+# CamLink Pro v1.4.1
 
 Consent-first invite-link sharing: owner একটা link/QR পাঠায়, guest (Android Chrome / iPhone Safari)
 নিজে দেখে Allow করলেই শুধু camera, microphone, location, screen, বেছে দেওয়া file/contact share হয়।
@@ -167,3 +167,36 @@ already supports Postgres via SQLAlchemy — no code change required.
   OTP never appears in any API response. `OTP_TEST_MODE=1` exists only
   for automated tests (returns `test_otp`); **never set it in production**.
 - Existing accounts from before OTP stay verified (migration).
+
+## v1.4.1 — OTP mail fix for Render free (HTTPS API, not SMTP)
+
+**Problem:** live register returned 502 "OTP mail পাঠানো যায়নি" because
+Render's free plan blocks outbound SMTP ports 587/465 — Gmail SMTP can
+never work there. **Fix:** OTP mail now goes over HTTPS first
+(`app/mailer.py`, stdlib `urllib`, no new dependency), SMTP is only a
+fallback for hosts that allow it. Provider order: Resend → Brevo → SMTP.
+Admin overview (`/api/admin/overview`) now shows `mail_provider` +
+`mail_configured` (name/bool only, never secrets) so you can check the
+setup. Gmail App Passwords pasted with spaces are auto-cleaned.
+
+### Free Resend setup (recommended, ~2 minutes, no card)
+1. https://resend.com → Sign up (free plan) with your Gmail.
+2. Left menu **API Keys** → **Create API Key** → copy the key (`re_...`).
+3. Render → **camlink-pro** service → **Environment** → add
+   `RESEND_API_KEY` = that key → **Save Changes** (redeploys).
+4. Register on the site with **your own Gmail** — OTP should arrive.
+
+> ⚠️ **Honest limit:** without a verified domain, Resend's default sender
+> `onboarding@resend.dev` only delivers to the **Resend account owner's
+> own email**. Other people's OTPs will fail until you either verify a
+> domain in Resend (Domains → Add Domain, then set
+> `MAIL_FROM=CamLink Pro <otp@your-domain>`) or use Brevo below.
+
+### Brevo alternative (free, sends to anyone after sender verification)
+1. https://www.brevo.com → sign up (free, no card).
+2. **Senders & IP / Senders** → add + verify your Gmail as a sender
+   (click the link in the verification email Brevo sends you).
+3. **SMTP & API → API Keys** → create a key.
+4. Render Environment: `BREVO_API_KEY` = that key,
+   `MAIL_FROM` = your verified sender Gmail → Save (redeploys).
+   (If both keys are set, Resend is tried first — set only one.)

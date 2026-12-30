@@ -20,6 +20,14 @@ services:
         sync: false
       - key: TURN_CREDENTIAL
         sync: false
+      # OTP mail: Render free blocks outbound SMTP 587/465, so set
+      # RESEND_API_KEY (free at resend.com) — see README v1.4.1.
+      - key: RESEND_API_KEY
+        sync: false
+      - key: BREVO_API_KEY
+        sync: false
+      - key: MAIL_FROM
+        sync: false
       - key: SMTP_HOST
         sync: false
       - key: SMTP_PORT

@@ -51,6 +51,7 @@ iframe.map{width:100%;height:280px;border:0;border-radius:16px;background:#1e293
 </form>
 <p id="authMsg"></p></div>
 
+<!-- OTP step: hidden by default, shown only if server replies otp_required (OTP_ENABLED=1) -->
 <div class="card" id="otpCard" hidden><h2>📧 Email OTP</h2>
 <p id="otpInfo"></p>
 <input id="otpInput" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="৬ সংখ্যার OTP">
@@ -142,7 +143,7 @@ if(r.status===401&&!path.startsWith("/api/auth/")){clearLogin();
 authMsg.textContent="Session expired / server restarted — আবার Register/Login করুন।"}
 if(!r.ok){const err=new Error(typeof d.detail==="string"?d.detail:(Array.isArray(d.detail)?d.detail.map(x=>x.msg).join(", "):"Error "+r.status));err.status=r.status;err.data=d;throw err}return d}
 function clearLogin(){jwt="";localStorage.removeItem("camlink_jwt");prefillAuth(); // email/name stay remembered for prefill
-authCard.hidden=false;createCard.hidden=true;liveCard.hidden=true}
+authCard.hidden=false;otpCard.hidden=true;createCard.hidden=true;liveCard.hidden=true}
 function logout(){clearLogin();authMsg.textContent="Logout হয়েছে। এখন অন্য email দিয়ে login/register করুন।";historyBox.textContent=t("loginFirst");auditBox.innerHTML=""}
 let authKind='login';function submitAuth(e){e.preventDefault();auth(authKind);return false}
 const FAKE_DOMAINS=["mailinator.com","tempmail.com","temp-mail.org","guerrillamail.com","sharklasers.com","10minutemail.com","yopmail.com","throwawaymail.com","getnada.com","maildrop.cc","trashmail.com","fakeinbox.com","example.com","example.net","example.org","test.com","domain.com","yourmail.com","1secmail.com","mail.tm","burnermail.io","inboxkitten.com","moakt.com","dropmail.me","anonbox.net"];
@@ -179,7 +180,7 @@ regBtn.disabled=loginBtn.disabled=true;authMsg.textContent=t("loading");
 try{const d=await api("/api/auth/"+kind,{method:"POST",body:JSON.stringify({email,password:ownerPassword.value,display_name:ownerName.value.trim()})});
 if(d.otp_required){authMsg.textContent="📧 "+(d.message||"OTP পাঠানো হয়েছে");showOtp(d.email||email);return}
 jwt=d.token;localStorage.setItem("camlink_jwt",jwt);localStorage.setItem("camlink_email",d.email||email);localStorage.setItem("camlink_name",d.display_name||ownerName.value.trim());
-authMsg.textContent=t("loggedIn")+(d.email||email);showApp()}
+otpCard.hidden=true;authMsg.textContent=t("loggedIn")+(d.email||email);showApp()}
 catch(e){authMsg.textContent="❌ "+e.message;
 if(e.data&&e.data.otp_required)showOtp(e.data.email||email,"আগে OTP দিয়ে verify করুন, না পাইলে আবার OTP পাঠান চাপুন।")}
 finally{regBtn.disabled=loginBtn.disabled=false}}

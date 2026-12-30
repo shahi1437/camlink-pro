@@ -2,7 +2,7 @@
 No covert access: guest sees exactly what is requested, must tap Allow,
 sees a LIVE indicator, and can stop instantly at any time.
 """
-import asyncio, hmac, io, json, os, re
+import asyncio, hmac, io, json, logging, os, re
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
 
@@ -17,10 +17,16 @@ from .models import Owner, LinkSession, SharedFile, SharedContact, LocationPing,
 from .security import (hash_password, verify_password, hash_token, new_token,
                        make_jwt, verify_jwt, JWT_DAYS, new_otp, hash_otp, verify_otp)
 from .emailcheck import validate_email, FAKE_MSG
-from .mailer import smtp_configured, send_otp_email, otp_test_mode
+from .mailer import mail_configured, mail_provider, send_otp_email, otp_test_mode
+
+log = logging.getLogger(__name__)
 from .ratelimit import rate_limit
 
-VERSION = "1.4.0"
+VERSION = "1.5.0"
+
+def otp_enabled() -> bool:
+    """Email OTP is OFF by default (simple register/login). Set OTP_ENABLED=1 to turn it on later."""
+    return os.environ.get("OTP_ENABLED", "").strip().lower() in ("1", "true", "yes", "on")
 BASE_DIR = Path(__file__).resolve().parent.parent
 UPLOAD_DIR = Path(os.environ.get("UPLOAD_DIR", BASE_DIR / "uploads"))
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
@@ -66,7 +72,7 @@ def current_owner(authorization: str = Header(default=""), db: Session = Depends
     owner = db.get(Owner, oid) if oid else None
     if not owner:
         raise HTTPException(401, "Login required / লগইন করুন")
-    if not owner.email_verified:
+    if otp_enabled() and not owner.email_verified:
         raise HTTPException(403, "আগে email OTP দিয়ে verify করুন / Verify your email with the OTP first")
     return owner
 
@@ -158,7 +164,7 @@ def admin_page(): return page("admin.html")
 def join_page(token: str): return page("guest.html")
 
 @app.get("/health")
-def health(): return {"ok": True, "version": VERSION}
+def health(): return {"ok": True, "version": VERSION, "otp_enabled": otp_enabled()}
 
 @app.get("/manifest.webmanifest")
 def manifest():
@@ -181,10 +187,11 @@ def ice_servers():
                         "credential": os.environ.get("TURN_CREDENTIAL", "")})
     return {"iceServers": servers}
 
-# ---------- owner auth (real email + OTP verification) ----------
+# ---------- owner auth (real email; OTP optional, OFF by default) ----------
 OTP_TTL_MIN, OTP_MAX_ATTEMPTS, OTP_COOLDOWN_SEC = 10, 5, 60
-SMTP_PENDING_MSG = ("OTP mail setup এখনো হয়নি — site owner-কে SMTP setup করতে হবে, "
-                    "তারপর register করা যাবে / OTP email setup is pending")
+SMTP_PENDING_MSG = ("OTP mail setup এখনো হয়নি — site owner-কে mail setup করতে হবে "
+                    "(RESEND_API_KEY / BREVO_API_KEY / SMTP), তারপর register করা যাবে "
+                    "/ OTP email setup is pending")
 
 def _real_email_or_422(raw: str) -> str:
     try:
@@ -193,13 +200,13 @@ def _real_email_or_422(raw: str) -> str:
         raise HTTPException(422, FAKE_MSG)
 
 def _auth_ok(owner):
-    return {"token": make_jwt(owner.id), "email": owner.email,
+    return {"token": make_jwt(owner.id), "email": owner.email, "otp_required": False,
             "display_name": owner.display_name or "", "expires_in_days": JWT_DAYS}
 
 def _send_otp(db, owner, request) -> dict:
     """Generate + mail a fresh OTP. Raises 503/502 with Bangla detail.
     OTP is only ever in the email (or test_otp in OTP_TEST_MODE)."""
-    if not otp_test_mode() and not smtp_configured():
+    if not otp_test_mode() and not mail_configured():
         raise HTTPException(503, SMTP_PENDING_MSG)
     otp = new_otp()
     owner.otp_hash = hash_otp(owner.email, otp)
@@ -210,7 +217,8 @@ def _send_otp(db, owner, request) -> dict:
     if not otp_test_mode():
         try:
             send_otp_email(owner.email, otp)
-        except Exception:
+        except Exception as e:
+            log.warning("otp mail failed: %s", type(e).__name__)  # type only, no secrets/OTP
             audit(db, "otp_mail_failed", owner_id=owner.id, ip=client_ip(request))
             raise HTTPException(502, "OTP mail পাঠানো যায়নি — একটু পরে আবার চেষ্টা করুন / Could not send OTP email")
     audit(db, "otp_sent", owner_id=owner.id, ip=client_ip(request))
@@ -230,10 +238,20 @@ def _check_cooldown(owner):
 @app.post("/api/auth/register")
 def register(body: AuthIn, request: Request, db: Session = Depends(get_db)):
     rate_limit(request, "auth", 60)
-    email = _real_email_or_422(body.email)
-    if not otp_test_mode() and not smtp_configured():
-        raise HTTPException(503, SMTP_PENDING_MSG)  # never fake-send
+    email = _real_email_or_422(body.email)  # fake/disposable email always blocked
     owner = db.query(Owner).filter_by(email=email).first()
+    if not otp_enabled():
+        # Simple mode (default): register = account ready + logged in, no OTP/mail setup.
+        if owner:
+            raise HTTPException(409, "এই email দিয়ে আগেই account আছে — Register না, Login বাটনে চাপুন / Email already registered, please login")
+        owner = Owner(email=email, password_hash=hash_password(body.password),
+                      display_name=body.display_name[:120], email_verified=True,
+                      last_login_at=now())
+        db.add(owner); db.commit(); db.refresh(owner)
+        audit(db, "owner_registered", owner_id=owner.id, ip=client_ip(request))
+        return _auth_ok(owner)
+    if not otp_test_mode() and not mail_configured():
+        raise HTTPException(503, SMTP_PENDING_MSG)  # never fake-send
     if owner and owner.email_verified:
         raise HTTPException(409, "এই email দিয়ে আগেই account আছে — Register না, Login বাটনে চাপুন / Email already registered, please login")
     if owner:  # unverified: register again = update password + fresh OTP
@@ -252,6 +270,8 @@ def register(body: AuthIn, request: Request, db: Session = Depends(get_db)):
 @app.post("/api/auth/verify-otp")
 def verify_otp_endpoint(body: OtpIn, request: Request, db: Session = Depends(get_db)):
     rate_limit(request, "auth", 60)
+    if not otp_enabled():
+        raise HTTPException(409, "OTP বন্ধ আছে — সরাসরি Login করুন / OTP is off, please login directly")
     email = _real_email_or_422(body.email)
     owner = db.query(Owner).filter_by(email=email).first()
     if not owner:
@@ -279,6 +299,8 @@ def verify_otp_endpoint(body: OtpIn, request: Request, db: Session = Depends(get
 @app.post("/api/auth/resend-otp")
 def resend_otp(body: OtpIn, request: Request, db: Session = Depends(get_db)):
     rate_limit(request, "auth", 60)
+    if not otp_enabled():
+        raise HTTPException(409, "OTP বন্ধ আছে — সরাসরি Login করুন / OTP is off, please login directly")
     email = _real_email_or_422(body.email)
     owner = db.query(Owner).filter_by(email=email).first()
     if not owner:
@@ -296,7 +318,10 @@ def login(body: AuthIn, request: Request, db: Session = Depends(get_db)):
     if not owner or not verify_password(body.password, owner.password_hash):
         audit(db, "login_failed", owner_id=owner.id if owner else None, ip=client_ip(request))
         raise HTTPException(401, "Email বা password ভুল। আগে register না করে থাকলে আগে Register করুন / Wrong email or password")
-    if not owner.email_verified:
+    if not otp_enabled() and not owner.email_verified:
+        owner.email_verified = True  # OTP off: old unverified account just logs in
+        owner.otp_hash = None; owner.otp_expires_at = None; owner.otp_attempts = 0
+    if otp_enabled() and not owner.email_verified:
         return JSONResponse(status_code=403, content={
             "detail": "আগে email-এ পাঠানো OTP দিয়ে verify করুন / Verify your email with the OTP first",
             "otp_required": True, "email": owner.email})
@@ -457,6 +482,9 @@ def admin_overview(_admin=Depends(require_admin), db: Session = Depends(get_db))
     recent_audit = db.query(AuditLog).order_by(AuditLog.id.desc()).limit(50).all()
     return {
         "version": VERSION,
+        "otp_enabled": otp_enabled(),
+        "mail_provider": mail_provider(),
+        "mail_configured": mail_configured(),
         "total_users": len(owners),
         "total_sessions": sum(by_status.values()),
         "active_sessions": by_status.get("active", 0),
