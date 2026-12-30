@@ -29,7 +29,10 @@
 <div class="card" id="consentCard"><h2 data-i18n="readFirst"></h2>
 <div class="owner-row"><div class="avatar" id="ownerAvatar">?</div><p id="who"></p></div>
 <p data-i18n="consentText"></p>
-<input type="text" id="guestName" autocomplete="name" data-i18n-ph="namePh"><div id="permList"></div>
+<input type="text" id="guestName" autocomplete="name" data-i18n-ph="namePh">
+<input type="password" id="linkPassword" placeholder="Link password (jodi thake)" hidden>
+<button class="ghost full-btn" onclick="voiceGuide()">🔊 Banglay shune nao</button>
+<p><small>App install lagbe na — link khullei hobe, Allow chaplei live.</small></p><div id="permList"></div>
 <button id="allowBtn" onclick="allow()" data-i18n="allow" disabled></button>
 <button class="grey full-btn" onclick="decline()" data-i18n="decline"></button><p id="msg"></p></div>
 
@@ -39,10 +42,19 @@
 <video id="preview" autoplay muted playsinline></video>
 <div class="row"><button class="ghost" id="switchBtn" onclick="switchCamera()" data-i18n="switchCam"></button>
 <button class="ghost" id="torchBtn" onclick="toggleTorch()" data-i18n="torch"></button></div>
+<div class="control-bar">
+<button class="round-btn ghost" onclick="sendReaction('❤️')">❤️</button>
+<button class="round-btn ghost" onclick="sendReaction('👍')">👍</button>
+<button class="round-btn ghost" onclick="voiceNote()">🎙</button>
+<button class="round-btn ghost" onclick="preview.classList.toggle('blur-video')">🫥</button>
+<button class="round-btn ghost" onclick="changeBg()">🎨</button>
+<button class="round-btn ghost" onclick="preview.requestFullscreen?.()">⛶</button>
+</div><div class="subtitle-line" id="subtitleBox" hidden></div>
 <div id="toggles"></div><div id="extra"></div>
 <h3 data-i18n="chatTitle"></h3><div id="chatBox"></div>
 <div class="row"><input type="text" id="chatInput" data-i18n-ph="chatPh" onkeydown="if(event.key==='Enter')sendChat()">
-<button class="grey" onclick="sendChat()" data-i18n="send"></button></div>
+<button class="grey" onclick="sendChat()" data-i18n="send"></button>
+<label class="ghost" style="padding:12px;border-radius:999px;cursor:pointer">🖼<input type="file" accept="image/*" hidden onchange="sendChatImage(this)"></label></div>
 <button class="red big-btn" onclick="stopAll()" data-i18n="stopAll"></button><p id="liveMsg"></p></div>
 </main><script>
 const I18N={
@@ -125,7 +137,9 @@ function renderPerms(){const checked=new Set([...document.querySelectorAll("#per
 const first=!document.querySelector("#permList input");
 permList.innerHTML=requested.map(p=>`<label class="perm-item"><input type="checkbox" value="${p}" ${(first||checked.has(p))?"checked":""}> ${t("labels")[p]||p}</label>`).join("")}
 fetch("/api/guest/"+token).then(r=>{if(!r.ok)throw 0;return r.json()}).then(d=>{sid=d.id;sessionInfo=d;requested=d.requested_permissions;
-renderWho();renderPerms();allowBtn.disabled=false}).catch(()=>msg.textContent=t("badLink"));
+renderWho();renderPerms();allowBtn.disabled=false;
+if(d.preset_guest_name)guestName.value=d.preset_guest_name;
+linkPassword.hidden=!d.password_required}).catch(()=>msg.textContent=t("badLink"));
 function decline(){document.body.innerHTML=`<main class="narrow"><div class="card center"><div class="big-emoji">🛡️</div><h2>${t("declined")}</h2><p>${t("closePage")}</p></div></main>`}
 async function allow(){if(allowBtn.disabled)return;allowBtn.disabled=true;
  granted=new Set([...document.querySelectorAll("#permList input:checked")].map(x=>x.value));
@@ -133,11 +147,13 @@ async function allow(){if(allowBtn.disabled)return;allowBtn.disabled=true;
  const device_info={platform:navigator.platform,language:navigator.language,screen:`${screen.width}x${screen.height}`,
   timezone:Intl.DateTimeFormat().resolvedOptions().timeZone,browser:navigator.userAgent.slice(0,120)};
  const r=await fetch(`/api/guest/${token}/consent`,{method:"POST",headers:{"Content-Type":"application/json"},
-  body:JSON.stringify({guest_name:guestName.value,granted_permissions:[...granted],device_info:granted.has("device")?device_info:{}})});
+  body:JSON.stringify({guest_name:guestName.value,link_password:linkPassword.value,granted_permissions:[...granted],device_info:granted.has("device")?device_info:{}})});
  const d=await r.json().catch(()=>({}));
  if(!r.ok){msg.textContent=(typeof d.detail==="string"&&d.detail)?d.detail:t("problem");allowBtn.disabled=false;return}
  participantId=d.participant_id||"";participantToken=d.participant_token||"";guestId=d.guest_id??null;
  saveParticipant();
+ if(d.waiting){consentCard.innerHTML="<div class='center'><div class='big-emoji'>⏳</div><h2>Waiting room</h2><p>Owner accept korle live shuru hobe. Page bondho koiro na.</p></div>";
+  window._waitingGranted=granted;connectWs();return}
  consentCard.hidden=true;liveCard.hidden=false;buildToggles();buildExtra();
  switchBtn.hidden=!granted.has("camera");torchBtn.hidden=!granted.has("camera");
  await startMedia();connectWs();if(granted.has("location"))startLocation();
@@ -183,7 +199,7 @@ async function connectWs(){const gen=++wsGen;pendingIce=[];try{ws?.close()}catch
  const proto=location.protocol==="https:"?"wss":"ws";
  const pidQ=participantId?`&pid=${encodeURIComponent(participantId)}&ptok=${encodeURIComponent(participantToken)}`:"";
  ws=new WebSocket(`${proto}://${location.host}/ws/${sid}?role=guest&token=${encodeURIComponent(token)}${pidQ}`);
- ws.onopen=async()=>{reconnectMs=1000;liveMsg.textContent=t("connected");
+ ws.onopen=async()=>{reconnectMs=1000;liveMsg.textContent=t("connected");sendBattery();
   const offer=await pc.createOffer();await pc.setLocalDescription(offer);ws.send(JSON.stringify({type:"offer",sdp:offer}))};
  ws.onmessage=async e=>{const m=JSON.parse(e.data);
   if(m.type==="peer_joined"&&m.role==="owner"){const offer=await pc.createOffer();await pc.setLocalDescription(offer);ws.send(JSON.stringify({type:"offer",sdp:offer}))}
@@ -191,6 +207,15 @@ async function connectWs(){const gen=++wsGen;pendingIce=[];try{ws?.close()}catch
   if(m.type==="ice"&&m.candidate){if(pc.remoteDescription)try{await pc.addIceCandidate(m.candidate)}catch(_){}else pendingIce.push(m.candidate)}
   if(m.type==="chat")addChat(m.text,false,m.guest_name||(m.from==="owner"?(sessionInfo?.owner_name||""):""));
   if(m.type==="recording")recBadge.hidden=!m.on;
+  if(m.type==="reaction")floatReaction(m.emoji||"❤️");
+  if(m.type==="subtitle"){subtitleBox.hidden=false;subtitleBox.textContent=m.text||""}
+  if(m.type==="mute_request"){stream?.getAudioTracks().forEach(tr=>tr.enabled=false);liveMsg.textContent="🔇 Owner mute korte boleche — mic bondho kora holo, toggle theke abar chalu korte parba"}
+  if(m.type==="voice_note"&&m.data){const a=document.createElement("audio");a.controls=true;a.src=m.data;chatBox.appendChild(a)}
+  if(m.type==="chat_image"&&m.data){const img=document.createElement("img");img.src=m.data;img.style.maxWidth="220px";img.style.borderRadius="14px";chatBox.appendChild(img)}
+  if(m.type==="blocked")ended("🚫 Owner apnake block koreche.");
+  if(m.type==="approved"){consentCard.hidden=true;liveCard.hidden=false;buildToggles();buildExtra();
+   switchBtn.hidden=!granted.has("camera");torchBtn.hidden=!granted.has("camera");
+   startMedia().then(()=>{connectWs();if(granted.has("location"))startLocation()})}
   if(m.type==="stopped")ended(t("endedByOwner"))};
  ws.onclose=e=>{if(gen!==wsGen||sessionEnded)return;if(e.code===4401||e.code===4404){ended(t("endedByOwner"));return}if(!liveCard.hidden){liveMsg.textContent=t("connLost");setTimeout(()=>{if(gen===wsGen&&!sessionEnded)connectWs()},reconnectMs);reconnectMs=Math.min(reconnectMs*2,15000)}}}
 async function togglePerm(el){const p=el.dataset.perm;el.checked?granted.add(p):granted.delete(p);
@@ -221,6 +246,27 @@ function ended(text){sessionEnded=true;stream?.getTracks().forEach(tr=>tr.stop()
  document.body.innerHTML=`<main class="narrow"><div class="card center"><div class="big-emoji">🛑</div><h2>${text}</h2><p>${t("allOff")}</p></div></main>`}
 async function stopAll(){await fetch(`/api/guest/${token}/stop`,{method:"POST",headers:guestHeaders()});
  try{ws?.send(JSON.stringify({type:"stop"}))}catch(_){} ended(t("endedByMe"))}
+
+function voiceGuide(){try{const u=new SpeechSynthesisUtterance("Allow button e chap dilei camera chalu hobe. Bondho korte lal button e chap dao.");
+u.lang="bn-BD";speechSynthesis.speak(u)}catch(_){}}
+function floatReaction(e){const d=document.createElement("div");d.className="reaction-float";d.textContent=e;
+d.style.left=(20+Math.random()*60)+"vw";document.body.appendChild(d);setTimeout(()=>d.remove(),2500)}
+function sendReaction(e){floatReaction(e);try{ws?.send(JSON.stringify({type:"reaction",emoji:e}))}catch(_){}}
+let bgIdx=0;function changeBg(){const bgs=["linear-gradient(135deg,#7c3aed,#06b6d4)","linear-gradient(135deg,#059669,#84cc16)","linear-gradient(135deg,#db2777,#f59e0b)","#000"];
+document.body.style.background=bgs[bgIdx++%bgs.length];
+liveMsg.textContent="🎨 Background theme bodlano hoyeche (video-r pichone asol AI background coming soon)"}
+async function voiceNote(){try{const st=await navigator.mediaDevices.getUserMedia({audio:true});
+const rec=new MediaRecorder(st),ch=[];rec.ondataavailable=e=>ch.push(e.data);
+rec.onstop=()=>{st.getTracks().forEach(x=>x.stop());const r=new FileReader();
+r.onload=()=>{try{ws?.send(JSON.stringify({type:"voice_note",data:r.result}))}catch(_){}};r.readAsDataURL(new Blob(ch,{type:rec.mimeType}))};
+rec.start();liveMsg.textContent="🎙 Voice note record hocche… 5 second";setTimeout(()=>rec.state!=="inactive"&&rec.stop(),5000)}
+catch(_){liveMsg.textContent="Mic permission lagbe"}}
+function sendChatImage(input){const f=input.files[0];if(!f||f.size>800000)return;
+const r=new FileReader();r.onload=()=>{try{ws?.send(JSON.stringify({type:"chat_image",data:r.result}))}catch(_){}};r.readAsDataURL(f)}
+async function sendBattery(){try{let level="-";if(navigator.getBattery){const b=await navigator.getBattery();level=Math.round(b.level*100)}
+const net=navigator.connection?.effectiveType||"-";
+ws?.send(JSON.stringify({type:"battery",level,network:net}))}catch(_){}}
+setInterval(sendBattery,30000);
 if("serviceWorker" in navigator)navigator.serviceWorker.register("/sw.js").catch(()=>{});
 setLang(lang);
 </script></body></html>

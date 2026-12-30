@@ -25,7 +25,7 @@ from .mailer import (mail_configured, mail_provider, send_otp_email,
 log = logging.getLogger(__name__)
 from .ratelimit import rate_limit
 
-VERSION = "2.0.0"
+VERSION = "3.0.0"
 MAX_GUESTS = 3  # one invite link, up to 3 consented guests at once
 
 def otp_enabled() -> bool:
@@ -52,7 +52,7 @@ try:
                    "otp_attempts": "INTEGER", "otp_last_sent_at": _TS,
                    "reset_token_hash": "VARCHAR(128)", "reset_expires_at": _TS,
                    "reset_last_sent_at": _TS, "auth_version": "INTEGER DEFAULT 0"},
-        "link_sessions": {"max_guests": "INTEGER DEFAULT 3"},
+        "link_sessions": {"max_guests": "INTEGER DEFAULT 3", "preset_guest_name": "VARCHAR(120)", "link_password_hash": "VARCHAR(512)", "waiting_room": "BOOLEAN DEFAULT FALSE"},
         "shared_files": {"participant_id": "INTEGER", "guest_name": "VARCHAR(120)"},
         "shared_contacts": {"participant_id": "INTEGER", "guest_name": "VARCHAR(120)"},
         "location_pings": {"participant_id": "INTEGER", "guest_name": "VARCHAR(120)"},
@@ -166,6 +166,9 @@ def session_dict(s: LinkSession, owner: Owner | None = None, db: Session | None 
         "guests": [participant_dict(x, s.id) for x in parts],
         "guest_connected": any(k.startswith("guest:") for k in peer_keys),
         "owner_connected": "owner" in peer_keys,
+        "preset_guest_name": getattr(s, "preset_guest_name", "") or "",
+        "waiting_room": bool(getattr(s, "waiting_room", False)),
+        "password_required": bool(getattr(s, "link_password_hash", None)),
     }
 
 async def _send_peer(sid: int, key: str, msg: dict):
@@ -210,6 +213,9 @@ class CreateSessionIn(BaseModel):
     permissions: list[str] = ["camera", "microphone"]
     expiry_minutes: int = Field(default=10, ge=5, le=1440)
     max_guests: int = Field(default=MAX_GUESTS, ge=1, le=MAX_GUESTS)
+    preset_guest_name: str = ""
+    link_password: str = ""
+    waiting_room: bool = False
 class ForgotIn(BaseModel):
     email: str
 class ResetIn(BaseModel):
@@ -217,6 +223,7 @@ class ResetIn(BaseModel):
     password: str = Field(min_length=8)
 class ConsentIn(BaseModel):
     guest_name: str = ""
+    link_password: str = ""
     granted_permissions: list[str]
     device_info: dict = {}
 class PermissionsIn(BaseModel):
@@ -549,6 +556,9 @@ def create_session(body: CreateSessionIn, request: Request, owner: Owner = Depen
                     guest_token_hash=hash_token(token),
                     requested_permissions=",".join(perms),
                     max_guests=max(1, min(MAX_GUESTS, body.max_guests)),
+                    preset_guest_name=body.preset_guest_name[:120],
+                    link_password_hash=hash_password(body.link_password) if body.link_password else None,
+                    waiting_room=bool(body.waiting_room),
                     expires_at=now() + timedelta(minutes=body.expiry_minutes))
     db.add(s); db.commit(); db.refresh(s)
     audit(db, "session_created", owner.id, s.id, ",".join(perms), client_ip(request))
@@ -596,6 +606,26 @@ async def owner_stop(sid: int, owner: Owner = Depends(current_owner), db: Sessio
     await broadcast(sid, {"type": "stopped", "by": "owner"})
     return session_dict(s, owner, db)
 
+@app.post("/api/sessions/{sid}/guests/{gid}/approve")
+async def approve_guest(sid:int,gid:int,owner:Owner=Depends(current_owner),db:Session=Depends(get_db)):
+    s=session_or_404(db,sid)
+    if s.owner_id!=owner.id: raise HTTPException(403,"Not your session")
+    part=db.get(GuestParticipant,gid)
+    if not part or part.session_id!=sid: raise HTTPException(404,"Guest not found")
+    part.status="active"; db.commit(); _sync_session_granted(db,s); db.commit()
+    await broadcast(sid,{"type":"approved","guest_id":gid},only_key=guest_key(gid))
+    await broadcast(sid,{"type":"guest_joined","guest_id":gid,"guest_name":part.name})
+    return {"ok":True}
+@app.post("/api/sessions/{sid}/guests/{gid}/block")
+async def block_guest(sid:int,gid:int,owner:Owner=Depends(current_owner),db:Session=Depends(get_db)):
+    s=session_or_404(db,sid)
+    if s.owner_id!=owner.id: raise HTTPException(403,"Not your session")
+    part=db.get(GuestParticipant,gid)
+    if not part or part.session_id!=sid: raise HTTPException(404,"Guest not found")
+    part.status="blocked"; part.ended_at=now(); db.commit()
+    await broadcast(sid,{"type":"blocked","guest_id":gid},only_key=guest_key(gid))
+    await broadcast(sid,{"type":"guest_left","guest_id":gid,"guest_name":part.name,"by":"owner"},exclude_key=guest_key(gid))
+    return {"ok":True}
 @app.get("/api/sessions/{sid}/qr.svg")
 def session_qr(sid: int, url: str, owner: Owner = Depends(current_owner), db: Session = Depends(get_db)):
     s = session_or_404(db, sid)
@@ -777,6 +807,10 @@ def guest_info(token: str, request: Request, db: Session = Depends(get_db)):
 async def guest_consent(token: str, body: ConsentIn, request: Request, db: Session = Depends(get_db)):
     rate_limit(request, "join", 30)
     s = guest_session(db, token)
+    if getattr(s, "link_password_hash", None) and not verify_password(body.link_password or "", s.link_password_hash):
+        raise HTTPException(401, "Link password vul / Wrong link password")
+    if body.guest_name.strip() and db.query(GuestParticipant).filter_by(session_id=s.id, status="blocked", name=body.guest_name.strip()[:120]).first():
+        raise HTTPException(403, "Apnake block kora hoyeche / You are blocked from this session")
     requested = set(s.requested_permissions.split(","))
     granted = [p for p in body.granted_permissions if p in requested and p in ALLOWED_PERMISSIONS]
     if not granted:
@@ -787,14 +821,18 @@ async def guest_consent(token: str, body: ConsentIn, request: Request, db: Sessi
     device_info = {k: str(v)[:200] for k, v in body.device_info.items()
                    if k in ("platform", "language", "screen", "timezone", "browser")}
     ptok = new_token()
-    part = GuestParticipant(session_id=s.id, name=body.guest_name[:120],
-                            token_hash=hash_token(ptok), status="active",
+    waiting = bool(getattr(s, "waiting_room", False))
+    part = GuestParticipant(session_id=s.id, name=(body.guest_name or getattr(s,"preset_guest_name","") or "")[:120],
+                            token_hash=hash_token(ptok), status="waiting" if waiting else "active",
                             granted_permissions=",".join(granted),
                             device_info=json.dumps(device_info if "device" in granted else {}))
     db.add(part)
     s.guest_name = body.guest_name[:120] or s.guest_name
     s.device_info = json.dumps(device_info if "device" in granted else json.loads(s.device_info or "{}"))
-    s.status = "active"; s.started_at = s.started_at or now()
+    if not waiting:
+        s.status = "active"; s.started_at = s.started_at or now()
+    elif s.status == "invited":
+        s.status = "active"; s.started_at = s.started_at or now()
     db.commit(); db.refresh(part)
     _sync_session_granted(db, s); db.commit()
     audit(db, "guest_consented", s.owner_id, s.id,
@@ -804,7 +842,7 @@ async def guest_consent(token: str, body: ConsentIn, request: Request, db: Sessi
                            "guest_name": part.name, "granted_permissions": granted,
                            "session_id": s.id})
     return {**session_dict(s, db.get(Owner, s.owner_id), db),
-            "participant_id": part.id, "guest_id": part.id, "participant_token": ptok}
+            "participant_id": part.id, "guest_id": part.id, "participant_token": ptok, "waiting": waiting}
 
 @app.post("/api/guest/{token}/permissions")
 async def guest_permissions(token: str, body: PermissionsIn, request: Request, db: Session = Depends(get_db)):
@@ -938,7 +976,7 @@ async def ws_signaling(websocket: WebSocket, sid: int, role: str, token: str,
                     part = db.get(GuestParticipant, int(pid))
                 except (TypeError, ValueError):
                     part = None
-                if not part or part.session_id != sid or part.status != "active" or \
+                if not part or part.session_id != sid or part.status not in ("active","waiting") or \
                         not hmac.compare_digest(hash_token(ptok), part.token_hash):
                     await websocket.close(code=4401); return
                 guest_id, guest_name = part.id, part.name or ""
@@ -972,7 +1010,7 @@ async def ws_signaling(websocket: WebSocket, sid: int, role: str, token: str,
                 # every guest must always see when the owner records
                 await broadcast(sid, {"type": "recording", "on": bool(msg.get("on")),
                                       "from": "owner"}, only_guests=True)
-            elif mtype in ("offer", "answer", "ice", "permissions", "status"):
+            elif mtype in ("offer", "answer", "ice", "permissions", "status", "reaction", "voice_note", "chat_image", "mute_request", "battery", "subtitle"):
                 if role == "guest":
                     # guest signaling goes to the owner, stamped with guest_id
                     await broadcast(sid, {**msg, "from": "guest", "guest_id": guest_id,

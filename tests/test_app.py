@@ -146,7 +146,7 @@ def test_v11_pages_have_new_features():
     guest = client.get("/join/abc").text
     for marker in ["switchCamera", "toggleTorch", "recording", "setLang", "chat"]:
         assert marker in guest, marker
-    assert client.get("/health").json()["version"] == "2.0.0"
+    assert client.get("/health").json()["version"] == "3.0.0"
     assert client.get("/health").json()["otp_enabled"] is False
 
 def test_default_expiry_is_10_minutes():
@@ -564,7 +564,7 @@ def test_v141_admin_mail_diagnostic_no_secrets(monkeypatch):
     assert r.status_code == 200, r.text
     d = r.json()
     assert d["mail_provider"] == "resend" and d["mail_configured"] is True
-    assert d["version"] == "2.0.0" and d["otp_enabled"] is False
+    assert d["version"] == "3.0.0" and d["otp_enabled"] is False
     assert "re_do-not-leak" not in r.text
 
 
@@ -787,7 +787,7 @@ def test_v200_stats_config_health_og_pwa():
     assert d["permission_counts"].get("camera", 0) >= 1
     assert client.get("/api/stats").status_code == 401
     health = client.get("/health").json()
-    assert health["version"] == "2.0.0" and health["db"] == "sqlite"
+    assert health["version"] == "3.0.0" and health["db"] == "sqlite"
     assert health["max_guests"] == 3 and "turn_configured" in health
     cfg = client.get("/api/config").json()
     assert cfg["max_guests"] == 3 and cfg["db"] == "sqlite"

@@ -55,7 +55,11 @@
 <div class="profile" id="profileBox" hidden><div class="avatar" id="profileAvatar">?</div>
 <div><b id="profileName"></b><br><small id="profileEmail"></small></div></div>
 <h2 data-i18n="newInvite"></h2>
-<input id="sessionTitle" value="CamLink session"><div id="permsBox"></div>
+<input id="sessionTitle" value="CamLink session">
+<input id="presetGuest" placeholder="Guest-er naam age theke (optional)">
+<input id="linkPassword" type="password" placeholder="Link password (optional)">
+<label class="perm-item"><input type="checkbox" id="waitingRoom"> ⏳ Waiting room — ami accept korle tobei guest dhukbe</label>
+<label>Rong theme <select id="accentSel" onchange="setAccent(this.value)"><option value="violet">Beguni</option><option value="blue">Nil</option><option value="green">Sobuj</option><option value="pink">Golapi</option><option value="orange">Komola</option></select></label><div id="permsBox"></div>
 <label><span data-i18n="expiry"></span>
 <select id="expirySel"><option value="10" selected>10</option><option value="30">30</option><option value="60">60</option><option value="180">180</option><option value="1440">1440</option></select></label>
 <label><span data-i18n="maxGuests"></span>
@@ -92,7 +96,21 @@
 <video id="remoteVideo" autoplay muted playsinline controls></video>
 <div class="waiting" data-i18n="waiting"></div></div>
 </div>
+<p><span class="timer" id="timerBox">⏱ 00:00</span> <span class="wave"><i></i><i></i><i></i><i></i></span> <span id="batteryBox"></span></p>
+<div class="subtitle-line" id="subtitleBox" hidden></div>
 <p id="statusBox"></p><p id="sharedBox"></p>
+<div class="control-bar">
+<button class="round-btn ghost" title="Cinema mode" onclick="document.body.classList.toggle('cinema')">🎬</button>
+<button class="round-btn ghost" title="Fullscreen" onclick="goFullscreen()">⛶</button>
+<button class="round-btn ghost" title="Screenshot" onclick="screenshot()">📸</button>
+<button class="round-btn ghost" title="Heart" onclick="sendReaction('❤️')">❤️</button>
+<button class="round-btn ghost" title="Like" onclick="sendReaction('👍')">👍</button>
+<button class="round-btn ghost" title="Voice note" onclick="voiceNote()">🎙</button>
+<button class="round-btn ghost" title="Subtitle" onclick="toggleSubtitle()">💬</button>
+<button class="round-btn ghost" title="Summary" onclick="callSummary()">📝</button>
+</div>
+<div id="waitingBox"></div>
+<h3>🎞 Recording Gallery</h3><div class="gallery" id="galleryBox"><small>Recording shesh hole ekhane auto save hobe.</small></div>
 <div class="row">
 <button class="ghost" id="unmuteBtn" onclick="unmuteAll()" data-i18n="unmute"></button>
 <button id="recBtn" onclick="toggleRecord()" data-i18n="record"></button>
@@ -102,11 +120,16 @@
 <p><a id="mapLink" target="_blank" rel="noopener" data-i18n="openMap"></a></p></div>
 <h2 data-i18n="chatTitle"></h2><div id="chatBox"></div>
 <div class="row"><input id="chatInput" data-i18n-ph="chatPh" onkeydown="if(event.key==='Enter')sendChat()">
-<button onclick="sendChat()" data-i18n="send"></button></div></div>
+<button onclick="sendChat()" data-i18n="send"></button>
+<label class="ghost" style="padding:12px;border-radius:999px;cursor:pointer">🖼<input type="file" accept="image/*" hidden onchange="sendChatImage(this)"></label></div></div>
 
 <div class="card"><h2 data-i18n="history"></h2><div id="historyBox"></div></div>
 <div class="card"><h2 data-i18n="audit"></h2><div id="auditBox"></div></div>
 </main>
+<div class="card premium"><h2>⭐ Premium</h2><p>Free: 10 minute session, recording download. Premium (coming soon): lomba session, cloud recording save, nijer logo. Bondhu invite korle duijonei premium free — payment ekhono chalu hoy nai, tai ekhon sob free.</p>
+<button class="ghost" onclick="inviteFriend()">👥 Bondhu invite koro</button>
+<button class="ghost" onclick="remindGuest()">🔔 Guest-ke mone koriye dao</button></div>
+<nav class="bottom-nav"><button onclick="scrollTo({top:0,behavior:'smooth'})">🏠 Home</button><button onclick="liveCard.scrollIntoView({behavior:'smooth'})">🔴 Live</button><button onclick="galleryBox.scrollIntoView({behavior:'smooth'})">🎞 Gallery</button><button onclick="historyBox.scrollIntoView({behavior:'smooth'})">👥 History</button></nav>
 <div class="toast" id="toast"></div>
 <script>
 const I18N={
@@ -268,7 +291,7 @@ async function loadConfig(){try{const r=await fetch("/api/config",{cache:"no-sto
 if(!r.ok)return;const d=await r.json();
 configBox.innerHTML=`<small>v${esc(d.version||"")} • TURN: ${d.turn_configured?"✅ চালু":"⚠️ চালু নাই (কিছু network-এ video আটকাতে পারে)"} • Email OTP: ${d.otp_enabled?"✅ চালু":"বন্ধ"} • Mail: ${d.mail_configured?"✅":"⚠️"} • Max guest: ${esc(d.max_guests??3)} • DB: ${esc(d.db||"-")}</small>`}catch(_){}}
 async function createSession(){try{const permissions=[...document.querySelectorAll("#permsBox input:checked")].map(x=>x.value);
-const d=await api("/api/sessions",{method:"POST",body:JSON.stringify({title:sessionTitle.value,permissions,expiry_minutes:+expirySel.value,max_guests:+maxGuestsSel.value})});
+const d=await api("/api/sessions",{method:"POST",body:JSON.stringify({title:sessionTitle.value,permissions,expiry_minutes:+expirySel.value,max_guests:+maxGuestsSel.value,preset_guest_name:presetGuest.value,link_password:linkPassword.value,waiting_room:waitingRoom.checked})});
 sid=d.id;inviteUrl=d.invite_url;notifiedGuests.clear();sessionEnded=false;
 inviteBox.innerHTML=`${t("inviteLabel")}<br><a href="${d.invite_url}">${d.invite_url}</a><br>
 <button class="ghost" onclick="copyInvite()">${t("copy")}</button>
@@ -333,6 +356,8 @@ const type=rec.mimeType||"video/webm";const blob=new Blob(chunks,{type});
 const ext=type.includes("mp4")?"mp4":"webm";
 const a=document.createElement("a");a.href=URL.createObjectURL(blob);
 a.download=`camlink-${safeName(peer.name)}-${fileStamp()}.${ext}`;a.click();
+const gv=document.createElement("video");gv.controls=true;gv.src=a.href;
+if(galleryBox.querySelector("small"))galleryBox.innerHTML="";galleryBox.prepend(gv);
 statusBox.textContent=t("recSaved")+" ("+(peer.name||"guest")+")";
 if(recording&&recorders.size===0)finishRecording()};
 recorders.set(key,rec);rec.start(1000)}
@@ -351,10 +376,13 @@ if(peer){if(guestName)setPeerName(peer,guestName);return peer}
 const tile=document.createElement("div");tile.className="guest-tile";
 tile.innerHTML=`<video autoplay muted playsinline controls></video>
 <div class="tile-head"><div class="avatar sm"></div><span class="tile-name"></span><span class="live" hidden>● LIVE</span></div>
-<div class="tile-foot"><button type="button">🔊 Unmute</button></div>`;
+<div class="tile-foot"><button type="button" class="unmute">🔊</button> <button type="button" class="mute-guest">🔇</button> <button type="button" class="blur-btn">🫥</button> <button type="button" class="block-btn">🚫</button></div>`;
 guestGrid.appendChild(tile);emptyTile.hidden=true;
 const video=tile.querySelector("video"),liveEl=tile.querySelector(".live");
-tile.querySelector(".tile-foot button").onclick=()=>{video.muted=false;video.play().catch(()=>{})};
+tile.querySelector(".unmute").onclick=()=>{video.muted=false;video.play().catch(()=>{})};
+tile.querySelector(".mute-guest").onclick=()=>{video.muted=true;try{ws?.send(JSON.stringify({type:"mute_request",guest_id:guestIdRaw}))}catch(_){}showToast("Guest-ke mute request pathano hoyeche")};
+tile.querySelector(".blur-btn").onclick=()=>video.classList.toggle("blur-video");
+tile.querySelector(".block-btn").onclick=()=>{if(guestIdRaw!=null)guestAction(guestIdRaw,"block")};
 const pc=new RTCPeerConnection(iceConfig);
 peer={pc,pendingIce:[],stream:null,name:guestName||"",tile,video,liveEl,guestIdRaw,key};
 peers.set(key,peer);setPeerName(peer,guestName||"Guest");
@@ -401,10 +429,15 @@ ws.onmessage=async e=>{const m=JSON.parse(e.data);
   const nm=m.guest_name||peers.get(key)?.name||"";
   closePeer(key);statusBox.textContent="👋 "+t("guestLeft")+(nm?" ("+nm+")":"");loadSessions();loadStats()}
  if(m.type==="chat")addChat(m.text,false,m.guest_name||"");
+ if(m.type==="reaction")floatReaction(m.emoji||"❤️");
+ if(m.type==="battery")batteryBox.textContent="🔋 "+(m.level??"-")+"% • 🌐 "+(m.network||"-");
+ if(m.type==="subtitle"){subtitleBox.hidden=false;subtitleBox.textContent=m.text||""}
+ if(m.type==="voice_note"&&m.data){const a=document.createElement("audio");a.controls=true;a.src=m.data;chatBox.appendChild(a)}
+ if(m.type==="chat_image"&&m.data){const img=document.createElement("img");img.src=m.data;img.style.maxWidth="220px";img.style.borderRadius="14px";chatBox.appendChild(img)}
  if(m.type==="status"&&m.session){const s=m.session;
   const gc=s.guest_count??(Array.isArray(s.guests)?s.guests.length:0);
   statusBox.textContent=`Status: ${s.status} | Guest: ${s.guest_name||"-"} (${gc}/${s.max_guests??"-"}) | Allowed: ${(s.granted_permissions||[]).join(", ")||"-"}`;
-  (s.guests||[]).forEach(g=>{const gid=g.id??g.guest_id;if(gid==null)return;
+  renderWaiting(s.guests);(s.guests||[]).forEach(g=>{const gid=g.id??g.guest_id;if(gid==null)return;
    const key=String(gid);
    if(g.connected===false||["left","stopped","ended","declined"].includes(g.status))closePeer(key);
    else ensurePeer(gid,g.name||g.guest_name)})}
@@ -474,5 +507,52 @@ if(jwt){showApp(); // auto-restore: logged in immediately, no re-login
   if(d.display_name)localStorage.setItem("camlink_name",d.display_name);prefillAuth();
   whoBox.textContent=t("loggedIn")+d.email})
  .catch(e=>{if(e.status!==401)statusBox.textContent=t("netErr")+" (login save আছে, আবার চেষ্টা করুন)"})}
+
+// ---- v3 extras ----
+function setAccent(v){document.documentElement.dataset.accent=v;localStorage.setItem("camlink_accent",v)}
+setAccent(localStorage.getItem("camlink_accent")||"violet");accentSel.value=localStorage.getItem("camlink_accent")||"violet";
+let liveStart=null;setInterval(()=>{if(peers.size&&!liveStart)liveStart=Date.now();if(!peers.size)liveStart=null;
+const s=liveStart?Math.floor((Date.now()-liveStart)/1000):0;
+timerBox.textContent="⏱ "+String(Math.floor(s/60)).padStart(2,"0")+":"+String(s%60).padStart(2,"0")},1000);
+function goFullscreen(){const el=document.querySelector(".guest-tile video")||liveCard;el.requestFullscreen?.()}
+function screenshot(){const v=[...peers.values()][0]?.video;if(!v||!v.videoWidth){showToast("Age guest live ashte hobe");return}
+const c=document.createElement("canvas");c.width=v.videoWidth;c.height=v.videoHeight;c.getContext("2d").drawImage(v,0,0);
+const a=document.createElement("a");a.href=c.toDataURL("image/png");a.download="camlink-screenshot.png";a.click();showToast("📸 Screenshot save hoyeche")}
+function floatReaction(e){const d=document.createElement("div");d.className="reaction-float";d.textContent=e;
+d.style.left=(20+Math.random()*60)+"vw";document.body.appendChild(d);setTimeout(()=>d.remove(),2500)}
+function sendReaction(e){floatReaction(e);try{ws?.send(JSON.stringify({type:"reaction",emoji:e}))}catch(_){}}
+async function voiceNote(){try{const st=await navigator.mediaDevices.getUserMedia({audio:true});
+const rec=new MediaRecorder(st),ch=[];rec.ondataavailable=e=>ch.push(e.data);
+rec.onstop=()=>{st.getTracks().forEach(x=>x.stop());const r=new FileReader();
+r.onload=()=>{try{ws?.send(JSON.stringify({type:"voice_note",data:r.result}))}catch(_){}addChat("🎙 Voice note pathano hoyeche",true)};
+r.readAsDataURL(new Blob(ch,{type:rec.mimeType}))};
+rec.start();showToast("🎙 Voice note record hocche… 5 second");setTimeout(()=>rec.state!=="inactive"&&rec.stop(),5000)}
+catch(_){showToast("Mic permission lagbe")}}
+function sendChatImage(input){const f=input.files[0];if(!f)return;if(f.size>800000){showToast("Chobi beshi boro, chhoto chobi dao");return}
+const r=new FileReader();r.onload=()=>{try{ws?.send(JSON.stringify({type:"chat_image",data:r.result}))}catch(_){}
+const img=document.createElement("img");img.src=r.result;img.style.maxWidth="220px";img.style.borderRadius="14px";chatBox.appendChild(img)};r.readAsDataURL(f)}
+let subRec=null;
+function toggleSubtitle(){const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+if(!SR){showToast("Ei browser-e subtitle nai, Chrome use koro");return}
+if(subRec){subRec.stop();subRec=null;subtitleBox.hidden=true;return}
+subRec=new SR();subRec.lang=lang==="bn"?"bn-BD":"en-US";subRec.continuous=true;subRec.interimResults=true;
+subRec.onresult=e=>{const txt=[...e.results].map(r=>r[0].transcript).join(" ");
+subtitleBox.hidden=false;subtitleBox.textContent=txt;
+try{ws?.send(JSON.stringify({type:"subtitle",text:txt}))}catch(_){}};
+subRec.onerror=()=>showToast("Subtitle shunte pacche na");subRec.start();showToast("💬 Live subtitle chalu (browser speech recognition)")}
+function callSummary(){const msgs=[...chatBox.querySelectorAll(".msg")].map(x=>x.textContent);
+const sum=msgs.length?("📝 Call summary: mot "+msgs.length+" message. Shesh kotha: "+msgs.slice(-3).join(" | "))
+:"📝 Call summary: ekhono chat nai. Guest ashle chat theke summary hobe.";
+addChat(sum,true);showToast(sum)}
+function inviteFriend(){const txt="CamLink Pro try koro — link khullei join, app install lagbe na: "+location.origin;
+window.open("https://wa.me/?text="+encodeURIComponent(txt),"_blank")}
+function remindGuest(){if(!inviteUrl){showToast("Age invite link banao");return}
+window.open("https://wa.me/?text="+encodeURIComponent("Mone koriye dilam, CamLink link ta kholo: "+inviteUrl),"_blank")}
+async function guestAction(gid,action){try{await api(`/api/sessions/${sid}/guests/${gid}/${action}`,{method:"POST"});
+showToast(action==="approve"?"✅ Guest accept hoyeche":"🚫 Guest block hoyeche");loadSessions()}catch(e){showToast(e.message)}}
+function renderWaiting(guests){const w=(guests||[]).filter(g=>g.status==="waiting");
+waitingBox.innerHTML=w.map(g=>`<div class="warn">⏳ ${esc(g.name||"Guest")} waiting room-e ache
+<button class="green" onclick="guestAction(${g.id},'approve')">✅ Accept</button>
+<button class="red" onclick="guestAction(${g.id},'block')">🚫 Block</button></div>`).join("")}
 else historyBox.textContent=t("loginFirst");
 </script></body></html>

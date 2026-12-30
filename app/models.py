@@ -42,6 +42,9 @@ class LinkSession(Base):
     started_at = Column(DateTime(timezone=True), nullable=True)
     ended_at = Column(DateTime(timezone=True), nullable=True)
     max_guests = Column(Integer, default=3)  # one invite link, up to 3 guests at once
+    preset_guest_name = Column(String(120), default="")
+    link_password_hash = Column(String(512), nullable=True)
+    waiting_room = Column(Boolean, default=False)
 
 class GuestParticipant(Base):
     """One consented guest on a session. Up to LinkSession.max_guests (<=3)
