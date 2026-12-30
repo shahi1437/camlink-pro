@@ -1,6 +1,14 @@
 <!doctype html><html lang="bn"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#0b1026">
+<meta property="og:title" content="CamLink Pro — Owner Dashboard">
+<meta property="og:description" content="Invite link পাঠান। Guest নিজে Allow না করলে camera/mic/location কিছুই চালু হবে না।">
+<meta property="og:image" content="/static/og.svg">
+<meta property="og:type" content="website">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="CamLink Pro">
+<meta name="twitter:description" content="Consent-first live camera sharing — guest Allow না করলে কিছুই চালু হয় না।">
+<meta name="twitter:image" content="/static/og.svg">
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/static/icon.svg">
@@ -8,39 +16,15 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="CamLink">
-
+<link rel="stylesheet" href="/static/app.css">
+<script>try{document.documentElement.dataset.theme=localStorage.getItem("camlink_theme")||"dark"}catch(e){document.documentElement.dataset.theme="dark"}</script>
 <title>CamLink Pro — Owner Dashboard</title>
-<style>
-*{box-sizing:border-box}body{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;margin:0;min-height:100vh;color:#eef2ff;
-background:radial-gradient(900px 500px at 15% -10%,#7c3aed66,transparent),radial-gradient(800px 500px at 110% 10%,#0891b266,transparent),linear-gradient(160deg,#0b1026,#111a3a 55%,#0b1026)}
-main{max-width:920px;margin:auto;padding:20px 16px 48px}
-header{display:flex;align-items:center;gap:12px;flex-wrap:wrap}h1{font-size:32px;margin:8px 0;letter-spacing:-.5px}
-.logo{font-size:34px;background:linear-gradient(135deg,#7c3aed,#06b6d4);border-radius:16px;padding:8px 12px;box-shadow:0 8px 24px #7c3aed55}
-.sub{color:#a5b4fc;margin:4px 0 16px}.spacer{flex:1}
-.card{background:#ffffff14;border:1px solid #ffffff26;border-radius:20px;padding:18px;margin:14px 0;backdrop-filter:blur(10px);box-shadow:0 12px 32px #0006}
-h2{margin:4px 0 12px;font-size:20px}
-button{background:linear-gradient(135deg,#7c3aed,#2563eb);color:#fff;border:0;padding:13px 18px;border-radius:14px;font-size:16px;font-weight:600;cursor:pointer;margin:4px 4px 4px 0;transition:transform .1s,opacity .2s}
-button:active{transform:scale(.97)}button.red{background:linear-gradient(135deg,#dc2626,#991b1b)}
-button.ghost{background:#ffffff1f;border:1px solid #ffffff33}button:disabled{opacity:.45;cursor:not-allowed}
-input,select{padding:12px;border-radius:12px;border:1px solid #ffffff33;background:#0b102680;color:#fff;width:100%;margin:6px 0;font-size:16px}
-input[type=checkbox]{width:auto;accent-color:#7c3aed;transform:scale(1.25);margin-right:8px}
-video{width:100%;background:#000;border-radius:16px;aspect-ratio:16/9;object-fit:cover}
-.live{background:#dc2626;color:#fff;font-weight:800;padding:4px 12px;border-radius:999px;animation:pulse 1.4s infinite}
-.rec{background:#7f1d1d;color:#fecaca;font-weight:800;padding:4px 12px;border-radius:999px}
-@keyframes pulse{50%{opacity:.55}}
-label{display:block;margin:8px 0}a{color:#7dd3fc;word-break:break-all}small{color:#a5b4fc}
-.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.row>*{flex:1}.row>button{flex:0 1 auto}
-#chatBox{max-height:240px;overflow:auto;display:flex;flex-direction:column;gap:6px;margin:10px 0}
-.msg{padding:9px 13px;border-radius:16px;max-width:82%;word-break:break-word}
-.msg.me{align-self:flex-end;background:linear-gradient(135deg,#7c3aed,#2563eb)}
-.msg.them{align-self:flex-start;background:#ffffff22}
-iframe.map{width:100%;height:280px;border:0;border-radius:16px;background:#1e293b}
-.hist{border-top:1px solid #ffffff1f;padding:10px 0}
-#qr{background:#fff;padding:8px;border-radius:12px;max-width:220px}
-.lang button{padding:8px 14px;border-radius:999px}
-</style></head><body><main>
+</head><body><main>
 <header><div class="logo">📹</div><div><h1>CamLink Pro</h1><p class="sub" data-i18n="tagline"></p></div>
-<div class="spacer"></div><div class="lang"><button class="ghost" onclick="setLang('bn')">বাংলা</button><button class="ghost" onclick="setLang('en')">English</button></div></header>
+<div class="spacer"></div>
+<button class="ghost theme-btn" id="themeBtn" onclick="toggleTheme()" aria-label="Theme">☀️</button>
+<button class="ghost" id="installBtn" onclick="installApp()" hidden>📲 Install App</button>
+<div class="lang"><button class="ghost" onclick="setLang('bn')">বাংলা</button><button class="ghost" onclick="setLang('en')">English</button></div></header>
 
 <div class="card" id="authCard"><h2 data-i18n="authTitle"></h2>
 <form id="authForm" method="post" action="/api/auth/login" onsubmit="return submitAuth(event)">
@@ -49,7 +33,15 @@ iframe.map{width:100%;height:280px;border:0;border-radius:16px;background:#1e293
 <input id="ownerPassword" name="password" type="password" autocomplete="current-password" data-i18n-ph="passPh">
 <button id="regBtn" type="submit" onclick="authKind='register';ownerPassword.autocomplete='new-password'" data-i18n="register"></button><button id="loginBtn" type="submit" onclick="authKind='login';ownerPassword.autocomplete='current-password'" data-i18n="login"></button>
 </form>
+<p><a href="#" onclick="toggleForgot();return false">🔑 Password ভুলে গেছেন? / Forgot password</a></p>
 <p id="authMsg"></p></div>
+
+<div class="card" id="forgotCard" hidden><h2>🔑 Password Reset</h2>
+<p><small>আপনার account-এর email দিন। ওই email-এ account থাকলে password বদলানোর link পাঠানো হবে।</small></p>
+<input id="forgotEmail" type="email" autocomplete="email" inputmode="email" placeholder="Email">
+<button id="forgotBtn" onclick="sendForgot()">📧 Reset link পাঠান</button>
+<button class="ghost" onclick="forgotCard.hidden=true">বন্ধ করুন</button>
+<p id="forgotMsg"></p></div>
 
 <!-- OTP step: hidden by default, shown only if server replies otp_required (OTP_ENABLED=1) -->
 <div class="card" id="otpCard" hidden><h2>📧 Email OTP</h2>
@@ -59,20 +51,50 @@ iframe.map{width:100%;height:280px;border:0;border-radius:16px;background:#1e293
 <button class="ghost" id="resendBtn" onclick="resendOtp()">🔁 আবার OTP পাঠান</button>
 <p id="otpMsg"></p></div>
 
-<div class="card" id="createCard" hidden><h2 data-i18n="newInvite"></h2>
+<div class="card" id="createCard" hidden>
+<div class="profile" id="profileBox" hidden><div class="avatar" id="profileAvatar">?</div>
+<div><b id="profileName"></b><br><small id="profileEmail"></small></div></div>
+<h2 data-i18n="newInvite"></h2>
 <input id="sessionTitle" value="CamLink session"><div id="permsBox"></div>
 <label><span data-i18n="expiry"></span>
 <select id="expirySel"><option value="10" selected>10</option><option value="30">30</option><option value="60">60</option><option value="180">180</option><option value="1440">1440</option></select></label>
+<label><span data-i18n="maxGuests"></span>
+<select id="maxGuestsSel"><option value="1">1</option><option value="2">2</option><option value="3" selected>3</option></select></label>
 <button onclick="createSession()" data-i18n="makeInvite"></button>
+<button class="ghost" id="voiceBtn" onclick="voiceCommand()" data-i18n="voiceBtn"></button>
 <button class="ghost" id="notifBtn" onclick="enableNotifications()" data-i18n="notifBtn"></button>
-<p id="whoBox"></p><div class="row"><a href="/admin"><button class="ghost" type="button">👑 Admin</button></a><button class="ghost" onclick="logout()">🚪 Logout / অন্য account</button></div><p id="inviteBox"></p><div class="row"><img id="qrImg" alt="QR code" hidden></div></div>
+<p id="voiceMsg"></p>
+<p id="whoBox"></p><div class="row"><a href="/admin"><button class="ghost" type="button">👑 Admin</button></a><button class="ghost" onclick="logout()">🚪 Logout / অন্য account</button></div><p id="inviteBox"></p><div class="row"><img id="qrImg" alt="QR code" hidden></div>
+<p id="configBox"><small></small></p>
+<details><summary>🌐 Video আটকে গেলে? Free TURN চালু করুন (Metered)</summary>
+<div class="help-body">
+<p>কিছু network-এ (বিশেষ করে mobile data / কড়া Wi-Fi) সরাসরি video পৌঁছায় না, তখন TURN server লাগে। Metered-এ free TURN পাওয়া যায়:</p>
+<ol>
+<li><a href="https://www.metered.ca" target="_blank" rel="noopener">metered.ca</a>-তে free account খুলুন (card লাগে না)।</li>
+<li>Dashboard থেকে একটা app তৈরি করুন, তারপর TURN credentials অংশে যান।</li>
+<li>সেখান থেকে TURN URL, username আর credential copy করুন।</li>
+<li>Render dashboard-এ এই app-এর Environment-এ তিনটা variable বসান:
+<code>TURN_URL</code>, <code>TURN_USERNAME</code>, <code>TURN_CREDENTIAL</code></li>
+<li>Save করলেই app restart হয়ে TURN চালু হয়ে যাবে। উপরের line-এ “TURN: ✅ চালু” দেখলে বুঝবেন হয়েছে।</li>
+</ol>
+<p>Credential কখনো chat বা code-এ বসাবেন না — শুধু Render-এর Environment-এ।</p>
+</div></details></div>
+
+<div class="card" id="statsCard" hidden><h2 data-i18n="statsTitle"></h2>
+<div id="statsBox"></div>
+<h3 data-i18n="last7"></h3><div id="chartBox"></div>
+<div id="statsExtra"></div></div>
 
 <div class="card" id="liveCard" hidden><h2><span class="live" id="liveBadge" hidden>● LIVE</span>
 <span class="rec" id="recBadge" hidden>⏺ REC</span> <span data-i18n="viewer"></span></h2>
+<div class="guest-grid" id="guestGrid">
+<div class="guest-tile empty-tile" id="emptyTile">
 <video id="remoteVideo" autoplay muted playsinline controls></video>
+<div class="waiting" data-i18n="waiting"></div></div>
+</div>
 <p id="statusBox"></p><p id="sharedBox"></p>
 <div class="row">
-<button class="ghost" id="unmuteBtn" onclick="remoteVideo.muted=false;remoteVideo.play()" data-i18n="unmute"></button>
+<button class="ghost" id="unmuteBtn" onclick="unmuteAll()" data-i18n="unmute"></button>
 <button id="recBtn" onclick="toggleRecord()" data-i18n="record"></button>
 <button class="red" onclick="stopSession()" data-i18n="stop"></button>
 <button class="ghost" onclick="loadSessions()" data-i18n="refresh"></button></div>
@@ -84,18 +106,25 @@ iframe.map{width:100%;height:280px;border:0;border-radius:16px;background:#1e293
 
 <div class="card"><h2 data-i18n="history"></h2><div id="historyBox"></div></div>
 <div class="card"><h2 data-i18n="audit"></h2><div id="auditBox"></div></div>
-</main><script>
+</main>
+<div class="toast" id="toast"></div>
+<script>
 const I18N={
 bn:{tagline:"Invite link পাঠান। Guest নিজে Allow না করলে camera/mic/location কিছুই চালু হবে না।",
 authTitle:"Owner Login / Register",namePh:"আপনার নাম (guest দেখতে পাবে)",passPh:"Password (কমপক্ষে ৮ অক্ষর)",
 register:"Register",login:"Login",newInvite:"নতুন Invite Link",expiry:"মেয়াদ (মিনিট) — link এই সময় পর নিজে বন্ধ হয়ে যাবে",
+maxGuests:"সর্বোচ্চ কয়জন guest join করতে পারবে",
 makeInvite:"Invite Link + QR বানান",notifBtn:"🔔 Guest join করলে notification চালু করুন",viewer:"Viewer",
+voiceBtn:"🎙 Voice command (বাংলা)",
 unmute:"🔊 শব্দ চালু করুন",record:"⏺ Record শুরু",stopRecord:"⏹ Record বন্ধ + Download",stop:"⏹ Session বন্ধ করুন",refresh:"History Refresh",
 mapTitle:"📍 Guest-এর Location (map)",openMap:"OpenStreetMap-এ বড় করে খুলুন ↗",chatTitle:"💬 Chat",
 chatPh:"Message লিখুন…",send:"পাঠান",history:"Session History",audit:"Audit Log",
+statsTitle:"📊 আমার Stats",last7:"শেষ ৭ দিনের session",
+statTotal:"মোট session",statActive:"Active session",statGuests:"মোট guest",statFiles:"মোট file",statMinutes:"মোট মিনিট",
 waiting:"Guest-এর অপেক্ষা…",connected:"Connected. Guest Allow করলে live শুরু হবে।",
 loginFirst:"Login করলে দেখা যাবে",loading:"⏳ অপেক্ষা করুন… server ঘুম থেকে উঠতে ১ মিনিট পর্যন্ত লাগতে পারে, page বন্ধ করবেন না",netErr:"❌ Internet/server সমস্যা। আবার চেষ্টা করুন।",timeout:"❌ অনেক সময় লাগছে। আবার Login চাপুন।",badEmail:"❌ আসল email দাও — fake/temporary email চলবে না",loggedIn:"✅ Login হয়েছে: ",noSession:"কোনো session নেই",copy:"📋 Link copy করুন",copied:"✅ Copy হয়েছে",
-inviteLabel:"Invite link (guest-কে পাঠান):",guestJoined:"Guest join করেছেন!",notifOn:"✅ Notification চালু হয়েছে",
+share:"📤 Share করুন",whatsapp:"💬 WhatsApp-এ পাঠান",
+inviteLabel:"Invite link (guest-কে পাঠান):",guestJoined:"Guest join করেছেন!",guestLeft:"Guest চলে গেছেন",notifOn:"✅ Notification চালু হয়েছে",
 notifDenied:"Notification permission পাওয়া যায়নি",noStream:"আগে guest-এর live stream আসতে হবে",
 recSaved:"✅ Recording download হয়েছে",connLost:"Connection ছিন্ন, আবার চেষ্টা হচ্ছে…",
 stoppedBy:"Session বন্ধ হয়েছে",permsChanged:"Guest permissions বদলেছে: ",allOff:"সব বন্ধ",
@@ -105,13 +134,18 @@ files:"🖼 Gallery / Files (guest বেছে দেবে)",contacts:"👤 Co
 en:{tagline:"Send an invite link. Nothing turns on until the guest taps Allow themselves.",
 authTitle:"Owner Login / Register",namePh:"Your name (the guest will see it)",passPh:"Password (at least 8 characters)",
 register:"Register",login:"Login",newInvite:"New Invite Link",expiry:"Expiry (minutes) — the link stops working after this",
+maxGuests:"Max guests who can join",
 makeInvite:"Create Invite Link + QR",notifBtn:"🔔 Turn on guest-join notifications",viewer:"Viewer",
+voiceBtn:"🎙 Voice command",
 unmute:"🔊 Unmute sound",record:"⏺ Start recording",stopRecord:"⏹ Stop + download recording",stop:"⏹ Stop session",refresh:"Refresh history",
 mapTitle:"📍 Guest location (map)",openMap:"Open larger in OpenStreetMap ↗",chatTitle:"💬 Chat",
 chatPh:"Type a message…",send:"Send",history:"Session History",audit:"Audit Log",
+statsTitle:"📊 My Stats",last7:"Sessions in the last 7 days",
+statTotal:"Total sessions",statActive:"Active sessions",statGuests:"Total guests",statFiles:"Total files",statMinutes:"Total minutes",
 waiting:"Waiting for guest…",connected:"Connected. Live starts when the guest taps Allow.",
 loginFirst:"Login to see this",loading:"⏳ Please wait… the free server can take up to a minute to wake, do not close the page",netErr:"❌ Network/server problem. Try again.",timeout:"❌ Taking too long. Tap Login again.",badEmail:"❌ Use a real email — fake/temporary emails are blocked",loggedIn:"✅ Logged in: ",noSession:"No sessions yet",copy:"📋 Copy link",copied:"✅ Copied",
-inviteLabel:"Invite link (send to guest):",guestJoined:"Guest has joined!",notifOn:"✅ Notifications on",
+share:"📤 Share",whatsapp:"💬 Send on WhatsApp",
+inviteLabel:"Invite link (send to guest):",guestJoined:"Guest has joined!",guestLeft:"Guest left",notifOn:"✅ Notifications on",
 notifDenied:"Notification permission was not granted",noStream:"Wait for the guest's live stream first",
 recSaved:"✅ Recording downloaded",connLost:"Connection lost, retrying…",
 stoppedBy:"Session stopped",permsChanged:"Guest changed permissions: ",allOff:"all off",
@@ -123,16 +157,34 @@ const t=k=>I18N[lang][k]||k;
 function setLang(l){lang=l;localStorage.setItem("camlink_lang",l);document.documentElement.lang=l;
 document.querySelectorAll("[data-i18n]").forEach(e=>e.textContent=t(e.dataset.i18n));
 document.querySelectorAll("[data-i18n-ph]").forEach(e=>e.placeholder=t(e.dataset.i18nPh));
-buildPerms();if(!recorder)recBtn.textContent=t("record");
+buildPerms();if(!recording)recBtn.textContent=t("record");
 historyBox.innerHTML=jwt?historyBox.innerHTML:t("loginFirst");statusBox.textContent=statusBox.textContent||t("waiting")}
 const PERMS=["camera","microphone","location","screen","files","contacts","device"];
 function buildPerms(){const checked=new Set([...document.querySelectorAll("#permsBox input:checked")].map(x=>x.value));
 const first=!document.querySelector("#permsBox input");
 permsBox.innerHTML=PERMS.map(v=>`<label><input type="checkbox" value="${v}" ${(first?["camera","microphone","location","files"].includes(v):checked.has(v))?"checked":""}> ${t("perms")[v]}</label>`).join("")}
-let jwt=localStorage.getItem("camlink_jwt")||"",sid=null,ws=null,pc=null,reconnectMs=1000,inviteUrl="";
-let recorder=null,recChunks=[],notifiedFor=null,wsGen=0,sessionEnded=false;
+let jwt=localStorage.getItem("camlink_jwt")||"",sid=null,ws=null,reconnectMs=1000,inviteUrl="";
+let recording=false,recMime="",wsGen=0,sessionEnded=false;
+const peers=new Map();        // guest key -> {pc,pendingIce,stream,name,tile,video,liveEl,guestIdRaw}
+const recorders=new Map();    // guest key -> MediaRecorder
+const notifiedGuests=new Set();
+let iceConfig={iceServers:[{urls:"stun:stun.l.google.com:19302"}]};
 const esc=x=>String(x??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const H=()=>({Authorization:"Bearer "+jwt,"Content-Type":"application/json"});
+function initials(name,email){const s=(name||"").trim();
+if(s)return s.split(/\s+/).slice(0,2).map(w=>w[0]).join("").toUpperCase();
+return ((email||"?").trim()[0]||"?").toUpperCase()}
+function updateProfile(){const name=localStorage.getItem("camlink_name")||"";
+const email=localStorage.getItem("camlink_email")||"";
+profileAvatar.textContent=initials(name,email);
+profileName.textContent=name||email;profileEmail.textContent=name?email:""}
+function toggleTheme(){const next=document.documentElement.dataset.theme==="light"?"dark":"light";
+document.documentElement.dataset.theme=next;localStorage.setItem("camlink_theme",next);
+themeBtn.textContent=next==="light"?"🌙":"☀️"}
+themeBtn.textContent=document.documentElement.dataset.theme==="light"?"🌙":"☀️";
+let toastTimer=null;
+function showToast(msg){toast.textContent=msg;toast.classList.add("show");
+clearTimeout(toastTimer);toastTimer=setTimeout(()=>toast.classList.remove("show"),2600)}
 async function api(path,opt={}){const ctrl=new AbortController();const timer=setTimeout(()=>ctrl.abort(),75000);
 let r;try{r=await fetch(path,{...opt,signal:ctrl.signal,cache:"no-store",headers:{...H(),...(opt.headers||{})}})}
 catch(e){clearTimeout(timer);throw new Error(e.name==="AbortError"?t("timeout"):t("netErr"))}
@@ -143,8 +195,8 @@ if(r.status===401&&!path.startsWith("/api/auth/")){clearLogin();
 authMsg.textContent="Session expired / server restarted — আবার Register/Login করুন।"}
 if(!r.ok){const err=new Error(typeof d.detail==="string"?d.detail:(Array.isArray(d.detail)?d.detail.map(x=>x.msg).join(", "):"Error "+r.status));err.status=r.status;err.data=d;throw err}return d}
 function clearLogin(){jwt="";localStorage.removeItem("camlink_jwt");prefillAuth(); // email/name stay remembered for prefill
-authCard.hidden=false;otpCard.hidden=true;createCard.hidden=true;liveCard.hidden=true}
-function logout(){clearLogin();authMsg.textContent="Logout হয়েছে। এখন অন্য email দিয়ে login/register করুন।";historyBox.textContent=t("loginFirst");auditBox.innerHTML=""}
+authCard.hidden=false;otpCard.hidden=true;createCard.hidden=true;liveCard.hidden=true;statsCard.hidden=true;profileBox.hidden=true}
+function logout(){stopAllRecorders();resetPeers();clearLogin();authMsg.textContent="Logout হয়েছে। এখন অন্য email দিয়ে login/register করুন।";historyBox.textContent=t("loginFirst");auditBox.innerHTML=""}
 let authKind='login';function submitAuth(e){e.preventDefault();auth(authKind);return false}
 const FAKE_DOMAINS=["mailinator.com","tempmail.com","temp-mail.org","guerrillamail.com","sharklasers.com","10minutemail.com","yopmail.com","throwawaymail.com","getnada.com","maildrop.cc","trashmail.com","fakeinbox.com","example.com","example.net","example.org","test.com","domain.com","yourmail.com","1secmail.com","mail.tm","burnermail.io","inboxkitten.com","moakt.com","dropmail.me","anonbox.net"];
 const FAKE_KEYS=["tempmail","temp-mail","guerrillamail","mailinator","10minutemail","yopmail","throwaway","trashmail","fakeinbox","fakemail","burnermail","sharklasers","1secmail","inboxkitten"];
@@ -184,14 +236,52 @@ otpCard.hidden=true;authMsg.textContent=t("loggedIn")+(d.email||email);showApp()
 catch(e){authMsg.textContent="❌ "+e.message;
 if(e.data&&e.data.otp_required)showOtp(e.data.email||email,"আগে OTP দিয়ে verify করুন, না পাইলে আবার OTP পাঠান চাপুন।")}
 finally{regBtn.disabled=loginBtn.disabled=false}}
-function showApp(){authCard.hidden=true;createCard.hidden=false;liveCard.hidden=false;whoBox.textContent=t("loggedIn")+(localStorage.getItem("camlink_email")||"");loadSessions();loadAudit()}
+function toggleForgot(){forgotCard.hidden=!forgotCard.hidden;
+if(!forgotCard.hidden){forgotEmail.value=ownerEmail.value||localStorage.getItem("camlink_email")||"";forgotEmail.focus()}}
+async function sendForgot(){const email=forgotEmail.value.trim().toLowerCase();forgotEmail.value=email;
+if(!email){forgotMsg.textContent="❌ Email দিন";return}
+forgotBtn.disabled=true;forgotMsg.textContent=t("loading");
+try{const d=await api("/api/auth/forgot-password",{method:"POST",body:JSON.stringify({email})});
+forgotMsg.textContent="📧 "+(d.message||"যদি এই email-এ account থাকে, password reset link পাঠানো হয়েছে। Inbox আর Spam folder দেখুন।")}
+catch(e){forgotMsg.textContent="❌ "+e.message}
+finally{forgotBtn.disabled=false}}
+function showApp(){authCard.hidden=true;createCard.hidden=false;liveCard.hidden=false;profileBox.hidden=false;updateProfile();
+whoBox.textContent=t("loggedIn")+(localStorage.getItem("camlink_email")||"");loadSessions();loadAudit();loadStats()}
+async function loadStats(){if(!jwt)return;let d;try{d=await api("/api/stats")}catch(_){statsCard.hidden=true;return}
+statsCard.hidden=false;
+const cards=[[d.total_sessions,t("statTotal")],[d.active_sessions,t("statActive")],
+[d.total_guests,t("statGuests")],[d.total_files,t("statFiles")],[d.total_minutes,t("statMinutes")]];
+statsBox.innerHTML=`<div class="stats">`+cards.map(([v,l])=>
+`<div class="stat"><b>${esc(v??0)}</b><span>${esc(l)}</span></div>`).join("")+`</div>`;
+const days=Array.isArray(d.last_7_days)?d.last_7_days:[];
+const max=Math.max(1,...days.map(x=>+x.count||0));
+chartBox.innerHTML=days.length?`<div class="bars">`+days.map(x=>{
+const c=+x.count||0;const label=String(x.date||"").slice(5)||String(x.date||"");
+return `<div class="bar-wrap"><div class="bar-val">${c}</div><div class="bar" style="height:${Math.max(4,Math.round(c/max*100))}%"></div><div class="bar-label">${esc(label)}</div></div>`}).join("")+`</div>`:"";
+let extra="";
+if(d.by_status&&Object.keys(d.by_status).length)
+extra+=`<p>`+Object.entries(d.by_status).map(([k,v])=>`<span class="badge info">${esc(k)}: ${esc(v)}</span>`).join("")+`</p>`;
+if(d.permission_counts&&Object.keys(d.permission_counts).length)
+extra+=`<p>`+Object.entries(d.permission_counts).map(([k,v])=>`<span class="badge">${esc(k)}: ${esc(v)}</span>`).join("")+`</p>`;
+statsExtra.innerHTML=extra}
+async function loadConfig(){try{const r=await fetch("/api/config",{cache:"no-store"});
+if(!r.ok)return;const d=await r.json();
+configBox.innerHTML=`<small>v${esc(d.version||"")} • TURN: ${d.turn_configured?"✅ চালু":"⚠️ চালু নাই (কিছু network-এ video আটকাতে পারে)"} • Email OTP: ${d.otp_enabled?"✅ চালু":"বন্ধ"} • Mail: ${d.mail_configured?"✅":"⚠️"} • Max guest: ${esc(d.max_guests??3)} • DB: ${esc(d.db||"-")}</small>`}catch(_){}}
 async function createSession(){try{const permissions=[...document.querySelectorAll("#permsBox input:checked")].map(x=>x.value);
-const d=await api("/api/sessions",{method:"POST",body:JSON.stringify({title:sessionTitle.value,permissions,expiry_minutes:+expirySel.value})});
-sid=d.id;inviteUrl=d.invite_url;notifiedFor=null;sessionEnded=false;
-inviteBox.innerHTML=`${t("inviteLabel")}<br><a href="${d.invite_url}">${d.invite_url}</a><br><button class="ghost" onclick="copyInvite()">${t("copy")}</button>`;
+const d=await api("/api/sessions",{method:"POST",body:JSON.stringify({title:sessionTitle.value,permissions,expiry_minutes:+expirySel.value,max_guests:+maxGuestsSel.value})});
+sid=d.id;inviteUrl=d.invite_url;notifiedGuests.clear();sessionEnded=false;
+inviteBox.innerHTML=`${t("inviteLabel")}<br><a href="${d.invite_url}">${d.invite_url}</a><br>
+<button class="ghost" onclick="copyInvite()">${t("copy")}</button>
+<button onclick="shareInvite()">${t("share")}</button>
+<button class="whatsapp" onclick="whatsappInvite()">${t("whatsapp")}</button>`;
 fetch(`/api/sessions/${sid}/qr.svg?url=${encodeURIComponent(d.invite_url)}`,{headers:H()}).then(r=>r.blob()).then(b=>{qrImg.src=URL.createObjectURL(b);qrImg.hidden=false});
-connectWs();loadSessions()}catch(e){inviteBox.textContent='❌ '+e.message}}
-async function copyInvite(){try{await navigator.clipboard.writeText(inviteUrl);inviteBox.insertAdjacentHTML("beforeend"," "+t("copied"))}catch(_){}}
+connectWs();loadSessions();loadStats()}catch(e){inviteBox.textContent='❌ '+e.message}}
+async function copyInvite(){try{await navigator.clipboard.writeText(inviteUrl);showToast(t("copied"));
+inviteBox.insertAdjacentHTML("beforeend"," "+t("copied"))}catch(_){}}
+async function shareInvite(){if(navigator.share){
+try{await navigator.share({title:"CamLink Pro invite",text:"CamLink Pro-তে join করুন — Allow না করলে কিছুই চালু হবে না।",url:inviteUrl})}catch(_){}}
+else copyInvite()}
+function whatsappInvite(){window.open("https://wa.me/?text="+encodeURIComponent("CamLink Pro invite link: "+inviteUrl),"_blank")}
 async function enableNotifications(){if(!("Notification" in window)){statusBox.textContent=t("notifDenied");return}
 const p=await Notification.requestPermission();
 statusBox.textContent=p==="granted"?t("notifOn"):t("notifDenied")}
@@ -200,75 +290,185 @@ function beep(){try{const ctx=new(window.AudioContext||window.webkitAudioContext
 o.connect(g);g.connect(ctx.destination);g.gain.setValueAtTime(.18,ctx.currentTime+i*.18);
 g.gain.exponentialRampToValueAtTime(.001,ctx.currentTime+i*.18+.35);
 o.start(ctx.currentTime+i*.18);o.stop(ctx.currentTime+i*.18+.4)})}catch(_){}}
-function notifyGuestJoined(guestName){if(notifiedFor===sid)return;notifiedFor=sid;beep();
+async function showNotification(title,body){
+if(!("Notification" in window)||Notification.permission!=="granted")return;
+try{const reg=navigator.serviceWorker?await navigator.serviceWorker.getRegistration():null;
+if(reg&&reg.showNotification){await reg.showNotification(title,{body,icon:"/static/icon.svg",badge:"/static/icon.svg"});return}}catch(_){}
+try{new Notification(title,{body,icon:"/static/icon.svg"})}catch(_){}}
+function notifyGuestJoined(guestName,key){const id=sid+":"+(key??"");
+if(notifiedGuests.has(id))return;notifiedGuests.add(id);beep();
 statusBox.textContent="🔔 "+t("guestJoined")+(guestName?" ("+guestName+")":"");
-if("Notification" in window&&Notification.permission==="granted")
-new Notification("CamLink Pro",{body:t("guestJoined")+(guestName?" "+guestName:"")})}
-function showLocation(lat,lon){mapWrap.hidden=false;const d=0.01;
+showToast("🔔 "+t("guestJoined")+(guestName?" "+guestName:""));
+showNotification("CamLink Pro",t("guestJoined")+(guestName?" "+guestName:""))}
+function showLocation(lat,lon,guestName){mapWrap.hidden=false;const d=0.01;
 mapFrame.src=`https://www.openstreetmap.org/export/embed.html?bbox=${lon-d}%2C${lat-d}%2C${lon+d}%2C${lat+d}&layer=mapnik&marker=${lat}%2C${lon}`;
 mapLink.href=`https://www.openstreetmap.org/?mlat=${lat}&mlon=${lon}#map=16/${lat}/${lon}`;
-sharedBox.innerHTML=`${t("locLabel")}<a target="_blank" rel="noopener" href="${mapLink.href}">${lat}, ${lon}</a>`}
-function addChat(text,me){const div=document.createElement("div");div.className="msg "+(me?"me":"them");
-div.textContent=text;chatBox.appendChild(div);chatBox.scrollTop=chatBox.scrollHeight}
+sharedBox.innerHTML=`${t("locLabel")}${guestName?esc(guestName)+" — ":""}<a target="_blank" rel="noopener" href="${mapLink.href}">${lat}, ${lon}</a>`}
+function addChat(text,me,sender){const div=document.createElement("div");div.className="msg "+(me?"me":"them");
+if(sender&&!me){const b=document.createElement("span");b.className="sender";b.textContent=sender;div.appendChild(b)}
+div.appendChild(document.createTextNode(text));chatBox.appendChild(div);chatBox.scrollTop=chatBox.scrollHeight}
 function sendChat(){const text=chatInput.value.trim();if(!text||!ws||ws.readyState!==1)return;
 ws.send(JSON.stringify({type:"chat",text}));addChat(text,true);chatInput.value=""}
-function toggleRecord(){if(recorder){recorder.stop();return}
-const stream=remoteVideo.srcObject;
-if(!stream||!stream.getTracks().length){statusBox.textContent=t("noStream");return}
+function unmuteAll(){remoteVideo.muted=false;remoteVideo.play().catch(()=>{});
+peers.forEach(p=>{p.video.muted=false;p.video.play().catch(()=>{})})}
+function fileStamp(){const d=new Date(),p=n=>String(n).padStart(2,"0");
+return `${d.getFullYear()}${p(d.getMonth()+1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}`}
+function safeName(name){return (name||"guest").trim().replace(/[^\p{L}\p{N}]+/gu,"-").replace(/^-+|-+$/g,"")||"guest"}
+function toggleRecord(){if(recording){stopAllRecorders();return}
+const active=[...peers.entries()].filter(([,p])=>p.stream&&p.stream.getTracks().length);
+if(!active.length){statusBox.textContent=t("noStream");return}
 if(typeof MediaRecorder==="undefined"){statusBox.textContent=t("noStream");return}
-const mime=["video/webm;codecs=vp9,opus","video/webm","video/mp4"].find(m=>MediaRecorder.isTypeSupported(m))||"";
-recChunks=[];recorder=new MediaRecorder(stream,mime?{mimeType:mime}:undefined);
-recorder.ondataavailable=e=>{if(e.data.size)recChunks.push(e.data)};
-recorder.onstop=()=>{const type=recorder.mimeType||"video/webm";
-const blob=new Blob(recChunks,{type});const ext=type.includes("mp4")?"mp4":"webm";
-const a=document.createElement("a");a.href=URL.createObjectURL(blob);
-a.download=`camlink-session-${sid||"live"}-${new Date().toISOString().replace(/[:.]/g,"-")}.${ext}`;a.click();
-recorder=null;recBadge.hidden=true;recBtn.textContent=t("record");statusBox.textContent=t("recSaved");
-try{ws?.send(JSON.stringify({type:"recording",on:false}))}catch(_){}};
-recorder.start(1000);recBadge.hidden=false;recBtn.textContent=t("stopRecord");
-// guest sees a REC indicator too — recording is never hidden
+recMime=["video/webm;codecs=vp9,opus","video/webm","video/mp4"].find(m=>MediaRecorder.isTypeSupported(m))||"";
+recording=true;
+for(const [key,peer] of active)startPeerRecorder(key,peer);
+recBadge.hidden=false;recBtn.textContent=t("stopRecord");
+// guests see a REC indicator too — recording is never hidden
 try{ws?.send(JSON.stringify({type:"recording",on:true}))}catch(_){}}
-let pendingIce=[];
-async function connectWs(){if(!sid)return;const gen=++wsGen;pendingIce=[];try{ws?.close()}catch(_){}try{pc?.close()}catch(_){}const ice=await api("/api/ice-servers");
-pc=new RTCPeerConnection(ice);pc.ontrack=e=>{remoteVideo.srcObject=e.streams[0];liveBadge.hidden=false;remoteVideo.muted=true;remoteVideo.play().catch(()=>{})};
-pc.onicecandidate=e=>{if(e.candidate)ws?.send(JSON.stringify({type:"ice",candidate:e.candidate}))};
+function startPeerRecorder(key,peer){
+if(recorders.has(key)||!peer.stream||typeof MediaRecorder==="undefined")return;
+const chunks=[];const rec=new MediaRecorder(peer.stream,recMime?{mimeType:recMime}:undefined);
+rec.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)};
+rec.onstop=()=>{recorders.delete(key);
+const type=rec.mimeType||"video/webm";const blob=new Blob(chunks,{type});
+const ext=type.includes("mp4")?"mp4":"webm";
+const a=document.createElement("a");a.href=URL.createObjectURL(blob);
+a.download=`camlink-${safeName(peer.name)}-${fileStamp()}.${ext}`;a.click();
+statusBox.textContent=t("recSaved")+" ("+(peer.name||"guest")+")";
+if(recording&&recorders.size===0)finishRecording()};
+recorders.set(key,rec);rec.start(1000)}
+function finishRecording(){recording=false;recBadge.hidden=true;recBtn.textContent=t("record");
+try{ws?.send(JSON.stringify({type:"recording",on:false}))}catch(_){}}
+function stopAllRecorders(){if(!recording&&!recorders.size)return;
+recording=false;recBadge.hidden=true;recBtn.textContent=t("record");
+[...recorders.values()].forEach(r=>{try{if(r.state!=="inactive")r.stop()}catch(_){}});
+try{ws?.send(JSON.stringify({type:"recording",on:false}))}catch(_){}}
+function stopPeerRecorder(key){const r=recorders.get(key);if(!r)return;
+try{if(r.state!=="inactive")r.stop()}catch(_){}}
+function ensurePeer(guestIdRaw,guestName){
+const key=guestIdRaw==null?"main":String(guestIdRaw);
+let peer=peers.get(key);
+if(peer){if(guestName)setPeerName(peer,guestName);return peer}
+const tile=document.createElement("div");tile.className="guest-tile";
+tile.innerHTML=`<video autoplay muted playsinline controls></video>
+<div class="tile-head"><div class="avatar sm"></div><span class="tile-name"></span><span class="live" hidden>● LIVE</span></div>
+<div class="tile-foot"><button type="button">🔊 Unmute</button></div>`;
+guestGrid.appendChild(tile);emptyTile.hidden=true;
+const video=tile.querySelector("video"),liveEl=tile.querySelector(".live");
+tile.querySelector(".tile-foot button").onclick=()=>{video.muted=false;video.play().catch(()=>{})};
+const pc=new RTCPeerConnection(iceConfig);
+peer={pc,pendingIce:[],stream:null,name:guestName||"",tile,video,liveEl,guestIdRaw,key};
+peers.set(key,peer);setPeerName(peer,guestName||"Guest");
+pc.ontrack=e=>{peer.stream=e.streams[0];video.srcObject=e.streams[0];liveEl.hidden=false;
+liveBadge.hidden=false;video.muted=true;video.play().catch(()=>{});
+remoteVideo.srcObject=e.streams[0];remoteVideo.muted=true;
+if(recording)startPeerRecorder(key,peer)};
+pc.onicecandidate=e=>{if(e.candidate)ws?.send(JSON.stringify(
+key==="main"?{type:"ice",candidate:e.candidate}
+:{type:"ice",candidate:e.candidate,guest_id:peer.guestIdRaw}))};
+return peer}
+function setPeerName(peer,name){peer.name=name;
+peer.tile.querySelector(".tile-name").textContent=name;
+peer.tile.querySelector(".avatar").textContent=initials(name,"")}
+function closePeer(key){const peer=peers.get(key);if(!peer)return;
+stopPeerRecorder(key);try{peer.pc.close()}catch(_){}
+peer.tile.remove();peers.delete(key);
+if(!peers.size){emptyTile.hidden=false;liveBadge.hidden=true;remoteVideo.srcObject=null}}
+function resetPeers(){[...peers.keys()].forEach(closePeer);
+emptyTile.hidden=false;liveBadge.hidden=true;remoteVideo.srcObject=null}
+async function connectWs(){if(!sid)return;const gen=++wsGen;try{ws?.close()}catch(_){}
+stopAllRecorders();resetPeers();
+try{iceConfig=await api("/api/ice-servers")}catch(_){}
+if(gen!==wsGen)return;
 const proto=location.protocol==="https:"?"wss":"ws";
 ws=new WebSocket(`${proto}://${location.host}/ws/${sid}?role=owner&token=${encodeURIComponent(jwt)}`);
-ws.onopen=()=>{reconnectMs=1000;statusBox.textContent=t("connected")};
+ws.onopen=()=>{reconnectMs=1000;statusBox.textContent=t("connected");
+try{ws.send(JSON.stringify({type:"recording",on:recording}))}catch(_){}};
 ws.onmessage=async e=>{const m=JSON.parse(e.data);
- if(m.type==="offer"){await pc.setRemoteDescription(m.sdp);for(const c of pendingIce)try{await pc.addIceCandidate(c)}catch(_){}pendingIce=[];const a=await pc.createAnswer();await pc.setLocalDescription(a);ws.send(JSON.stringify({type:"answer",sdp:a}))}
- if(m.type==="ice"&&m.candidate){if(pc.remoteDescription)try{await pc.addIceCandidate(m.candidate)}catch(_){}else pendingIce.push(m.candidate)}
- if(m.type==="guest_joined")notifyGuestJoined(m.guest_name);
- if(m.type==="peer_joined"&&m.role==="guest")notifyGuestJoined("");
- if(m.type==="chat")addChat(m.text,false);
- if(m.type==="status")statusBox.textContent=`Status: ${m.session.status} | Guest: ${m.session.guest_name||"-"} | Allowed: ${m.session.granted_permissions.join(", ")||"-"}`;
- if(m.type==="permissions")statusBox.textContent=t("permsChanged")+(m.granted_permissions.join(", ")||t("allOff"));
- if(m.type==="location")showLocation(m.lat,m.lon);
- if(m.type==="file")sharedBox.innerHTML+=`<br>${t("fileGot")}${esc(m.filename)}`;
- if(m.type==="contacts")sharedBox.innerHTML+=`<br>${m.count} ${t("contactsGot")}`;
- if(m.type==="stopped"){sessionEnded=true;if(recorder)recorder.stop();statusBox.textContent=t("stoppedBy")+" ("+m.by+")";liveBadge.hidden=true;remoteVideo.srcObject=null;loadSessions()}};
+ if(m.type==="offer"){const peer=ensurePeer(m.guest_id,m.guest_name);
+  await peer.pc.setRemoteDescription(m.sdp);
+  for(const c of peer.pendingIce)try{await peer.pc.addIceCandidate(c)}catch(_){}
+  peer.pendingIce=[];const a=await peer.pc.createAnswer();await peer.pc.setLocalDescription(a);
+  ws.send(JSON.stringify(peer.key==="main"?{type:"answer",sdp:a}
+   :{type:"answer",sdp:a,guest_id:peer.guestIdRaw}))}
+ if(m.type==="ice"&&m.candidate){const peer=ensurePeer(m.guest_id,m.guest_name);
+  if(peer.pc.remoteDescription)try{await peer.pc.addIceCandidate(m.candidate)}catch(_){}
+  else peer.pendingIce.push(m.candidate)}
+ if(m.type==="guest_joined"){ensurePeer(m.guest_id,m.guest_name);
+  notifyGuestJoined(m.guest_name,m.guest_id==null?"main":String(m.guest_id))}
+ if(m.type==="peer_joined"&&m.role==="guest")notifyGuestJoined(m.guest_name||"","main");
+ if((m.type==="peer_left"||m.type==="guest_left")&&(m.role==="guest"||m.guest_id!=null)){
+  const key=m.guest_id==null?"main":String(m.guest_id);
+  const nm=m.guest_name||peers.get(key)?.name||"";
+  closePeer(key);statusBox.textContent="👋 "+t("guestLeft")+(nm?" ("+nm+")":"");loadSessions();loadStats()}
+ if(m.type==="chat")addChat(m.text,false,m.guest_name||"");
+ if(m.type==="status"&&m.session){const s=m.session;
+  const gc=s.guest_count??(Array.isArray(s.guests)?s.guests.length:0);
+  statusBox.textContent=`Status: ${s.status} | Guest: ${s.guest_name||"-"} (${gc}/${s.max_guests??"-"}) | Allowed: ${(s.granted_permissions||[]).join(", ")||"-"}`;
+  (s.guests||[]).forEach(g=>{const gid=g.id??g.guest_id;if(gid==null)return;
+   const key=String(gid);
+   if(g.connected===false||["left","stopped","ended","declined"].includes(g.status))closePeer(key);
+   else ensurePeer(gid,g.name||g.guest_name)})}
+ if(m.type==="permissions")statusBox.textContent=(m.guest_name?m.guest_name+": ":"")+t("permsChanged")+((m.granted_permissions||[]).join(", ")||t("allOff"));
+ if(m.type==="location")showLocation(m.lat,m.lon,m.guest_name);
+ if(m.type==="file")sharedBox.innerHTML+=`<br>${t("fileGot")}${m.guest_name?esc(m.guest_name)+" — ":""}${esc(m.filename)}`;
+ if(m.type==="contacts")sharedBox.innerHTML+=`<br>${m.guest_name?esc(m.guest_name)+" — ":""}${m.count} ${t("contactsGot")}`;
+ if(m.type==="stopped"){sessionEnded=true;stopAllRecorders();resetPeers();
+  statusBox.textContent=t("stoppedBy")+" ("+m.by+")";loadSessions();loadStats()}};
 ws.onclose=e=>{if(gen!==wsGen||sessionEnded)return;if(e.code===4401||e.code===4404){statusBox.textContent=t("stoppedBy");return}if(sid&&!liveCard.hidden){statusBox.textContent=t("connLost");setTimeout(()=>{if(gen===wsGen&&!sessionEnded)connectWs()},reconnectMs);reconnectMs=Math.min(reconnectMs*2,15000)}}}
-async function stopSession(){if(!sid)return;sessionEnded=true;if(recorder)recorder.stop();await api(`/api/sessions/${sid}/stop`,{method:"POST"});liveBadge.hidden=true;remoteVideo.srcObject=null;loadSessions()}
+async function stopSession(){if(!sid)return;sessionEnded=true;stopAllRecorders();resetPeers();
+await api(`/api/sessions/${sid}/stop`,{method:"POST"});loadSessions();loadStats()}
 async function loadSessions(){if(!jwt){historyBox.textContent=t("loginFirst");return}let rows;try{rows=await api("/api/sessions")}catch(e){historyBox.textContent='❌ '+e.message;return}
-historyBox.innerHTML=rows.map(s=>`<div class="hist">#${s.id} ${esc(s.title)} — <b>${esc(s.status)}</b> | guest: ${esc(s.guest_name||"-")} | allowed: ${s.granted_permissions.join(",")||"-"} | expires ${s.expires_at}<br>
+historyBox.innerHTML=rows.map(s=>{const names=Array.isArray(s.guests)?s.guests.map(g=>g.name||g.guest_name).filter(Boolean).join(", "):"";
+return `<div class="hist">#${s.id} ${esc(s.title)} — <b>${esc(s.status)}</b> | guest: ${esc(names||s.guest_name||"-")} | 👥 ${s.guest_count??(Array.isArray(s.guests)?s.guests.length:"-")}/${s.max_guests??"-"} | allowed: ${(s.granted_permissions||[]).join(",")||"-"} | expires ${s.expires_at}<br>
  <button class="ghost" onclick="watch(${s.id})">Watch</button><button class="red" onclick="revoke(${s.id})">Revoke</button>
- <button class="ghost" onclick="details(${s.id})">Files/Contacts/Location</button></div>`).join("")||t("noSession")}
-function watch(id){sid=id;notifiedFor=null;sessionEnded=false;connectWs()}
-async function revoke(id){await api(`/api/sessions/${id}/revoke`,{method:"POST"});loadSessions()}
+ <button class="ghost" onclick="details(${s.id})">Files/Contacts/Location</button></div>`}).join("")||t("noSession")}
+function watch(id){sid=id;notifiedGuests.clear();sessionEnded=false;connectWs()}
+async function revoke(id){await api(`/api/sessions/${id}/revoke`,{method:"POST"});loadSessions();loadStats()}
 async function details(id){const d=await api(`/api/sessions/${id}`);
-sharedBox.innerHTML="Files: "+d.files.map(f=>`<a href="#" onclick="dl(${id},${f.id},${JSON.stringify(f.filename)});return false">${esc(f.filename)}</a>`).join(", ")+
+const names=Array.isArray(d.guests)?d.guests.map(g=>`${esc(g.name||g.guest_name||"Guest")} (${esc(g.status||"")})`).join(", "):"";
+sharedBox.innerHTML=(names?"Guests: "+names+"<br>":"")+
+"Files: "+d.files.map(f=>`<a href="#" onclick="dl(${id},${f.id},${JSON.stringify(f.filename)});return false">${esc(f.filename)}</a>`).join(", ")+
 "<br>Contacts: "+d.contacts.map(c=>`${esc(c.name)} ${esc(c.tel)} ${esc(c.email)}`).join("; ")+
 "<br>Device: "+esc(JSON.stringify(d.device_info));
 if(d.locations.length)showLocation(d.locations[0].lat,d.locations[0].lon)}
 async function dl(s2,fid,nm){const r=await fetch(`/api/sessions/${s2}/files/${fid}`,{headers:H()});const b=await r.blob();
 const a=document.createElement("a");a.href=URL.createObjectURL(b);a.download=nm;a.click()}
 async function loadAudit(){if(!jwt)return;let rows;try{rows=await api("/api/audit")}catch(_){return}
-auditBox.innerHTML=rows.slice(0,30).map(r=>`<small>${r.at} — ${r.event} ${r.detail||""}</small>`).join("<br>")}
+auditBox.innerHTML=rows.slice(0,30).map(r=>`<small>${esc(r.at)} — ${esc(r.event)} ${esc(r.detail||"")}</small>`).join("<br>")}
+// ---- Bangla voice commands ----
+let recognition=null;
+function voiceCommand(forceLang){const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+if(!SR){voiceMsg.textContent="❌ এই browser-এ voice command support করে না। Chrome browser ব্যবহার করুন।";return}
+recognition=new SR();recognition.lang=forceLang||"bn-BD";recognition.interimResults=false;recognition.maxAlternatives=1;
+voiceMsg.textContent=forceLang?"🎙 Listening… say: link / record / stop"
+:"🎙 শুনছি… বলুন: ‘লিংক বানাও’ / ‘রেকর্ড করো’ / ‘বন্ধ করো’";
+recognition.onresult=e=>{const text=(e.results[0][0].transcript||"").trim();
+voiceMsg.textContent="🎙 শুনলাম: "+text;handleVoice(text)};
+recognition.onerror=e=>{
+if(e.error==="language-not-supported"&&recognition.lang!=="en-US"){voiceCommand("en-US");return}
+voiceMsg.textContent="❌ Voice শোনা যায়নি ("+e.error+")। আবার চেষ্টা করুন।"};
+try{recognition.start()}catch(_){voiceMsg.textContent="❌ Voice চালু করা যায়নি। আবার চেষ্টা করুন।"}}
+function handleVoice(text){const s=text.toLowerCase();
+const wantsLink=/লিংক|link|invite|ইনভাইট/.test(s);
+const wantsRecord=/রেকর্ড|record/.test(s);
+const wantsStop=/বন্ধ|stop/.test(s);
+if(wantsLink){if(!jwt){voiceMsg.textContent+=" — আগে login করুন";return}createSession()}
+else if(wantsRecord&&wantsStop&&recording)toggleRecord();
+else if(wantsStop){if(!sid){voiceMsg.textContent+=" — কোনো session চালু নাই";return}stopSession()}
+else if(wantsRecord)toggleRecord();
+else voiceMsg.textContent+=" — বুঝি নাই। বলুন: লিংক / রেকর্ড / বন্ধ"}
+// ---- PWA: service worker + install prompt ----
+if("serviceWorker" in navigator)navigator.serviceWorker.register("/sw.js").catch(()=>{});
+let deferredInstall=null;
+window.addEventListener("beforeinstallprompt",e=>{e.preventDefault();deferredInstall=e;installBtn.hidden=false});
+async function installApp(){if(!deferredInstall)return;deferredInstall.prompt();
+try{await deferredInstall.userChoice}catch(_){}
+deferredInstall=null;installBtn.hidden=true}
 function prefillAuth(){ownerEmail.value=localStorage.getItem("camlink_email")||ownerEmail.value;
-ownerName.value=localStorage.getItem("camlink_name")||ownerName.value}
+ownerName.value=localStorage.getItem("camlink_name")||ownerName.value;updateProfile()}
 ownerEmail.addEventListener("input",()=>localStorage.setItem("camlink_email",ownerEmail.value.trim().toLowerCase()));
 ownerName.addEventListener("input",()=>localStorage.setItem("camlink_name",ownerName.value.trim()));
-setLang(lang);prefillAuth();
+setLang(lang);prefillAuth();loadConfig();
 if(jwt){showApp(); // auto-restore: logged in immediately, no re-login
  api("/api/me").then(d=>{localStorage.setItem("camlink_email",d.email);
   if(d.display_name)localStorage.setItem("camlink_name",d.display_name);prefillAuth();

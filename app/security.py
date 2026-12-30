@@ -37,10 +37,11 @@ def _b64u(b: bytes) -> str:
 
 JWT_DAYS = 30  # login once, stay logged in ~1 month
 
-def make_jwt(owner_id: int, days: int = JWT_DAYS) -> str:
+def make_jwt(owner_id: int, days: int = JWT_DAYS, auth_version: int = 0) -> str:
     header = _b64u(json.dumps({"alg": "HS256", "typ": "JWT"}).encode())
     now_ts = int(time.time())
-    payload = _b64u(json.dumps({"sub": owner_id, "iat": now_ts, "exp": now_ts + days * 86400}).encode())
+    payload = _b64u(json.dumps({"sub": owner_id, "ver": int(auth_version or 0),
+                                "iat": now_ts, "exp": now_ts + days * 86400}).encode())
     sig = _b64u(hmac.new(SECRET.encode(), f"{header}.{payload}".encode(), hashlib.sha256).digest())
     return f"{header}.{payload}.{sig}"
 
@@ -54,5 +55,20 @@ def verify_jwt(token: str):
         if data["exp"] < time.time():
             return None
         return int(data["sub"])
+    except Exception:
+        return None
+
+
+def verify_jwt_full(token: str):
+    """Return (owner_id, auth_version) or None. Old tokens without ver = 0."""
+    try:
+        header, payload, sig = token.split(".")
+        expected = _b64u(hmac.new(SECRET.encode(), f"{header}.{payload}".encode(), hashlib.sha256).digest())
+        if not hmac.compare_digest(sig, expected):
+            return None
+        data = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+        if data["exp"] < time.time():
+            return None
+        return int(data["sub"]), int(data.get("ver", 0))
     except Exception:
         return None

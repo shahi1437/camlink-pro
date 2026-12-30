@@ -19,6 +19,12 @@ class Owner(Base):
     otp_expires_at = Column(DateTime(timezone=True), nullable=True)
     otp_attempts = Column(Integer, default=0)
     otp_last_sent_at = Column(DateTime(timezone=True), nullable=True)
+    # password reset: only the token hash is stored, single-use, short-lived
+    reset_token_hash = Column(String(128), nullable=True)
+    reset_expires_at = Column(DateTime(timezone=True), nullable=True)
+    reset_last_sent_at = Column(DateTime(timezone=True), nullable=True)
+    # bumped on password reset so every old login token stops working
+    auth_version = Column(Integer, default=0)
 
 class LinkSession(Base):
     __tablename__ = "link_sessions"
@@ -35,11 +41,29 @@ class LinkSession(Base):
     expires_at = Column(DateTime(timezone=True), nullable=False)
     started_at = Column(DateTime(timezone=True), nullable=True)
     ended_at = Column(DateTime(timezone=True), nullable=True)
+    max_guests = Column(Integer, default=3)  # one invite link, up to 3 guests at once
+
+class GuestParticipant(Base):
+    """One consented guest on a session. Up to LinkSession.max_guests (<=3)
+    can be active at once on the same invite link; each has own consent,
+    own WebRTC peer connection to the owner, own stop."""
+    __tablename__ = "guest_participants"
+    id = Column(Integer, primary_key=True)
+    session_id = Column(Integer, ForeignKey("link_sessions.id"), index=True, nullable=False)
+    name = Column(String(120), default="")
+    token_hash = Column(String(128), index=True, nullable=False)  # participant secret, hashed
+    status = Column(String(30), default="active")  # active|stopped|left
+    granted_permissions = Column(Text, default="")
+    device_info = Column(Text, default="{}")
+    joined_at = Column(DateTime(timezone=True), default=now)
+    ended_at = Column(DateTime(timezone=True), nullable=True)
 
 class SharedFile(Base):
     __tablename__ = "shared_files"
     id = Column(Integer, primary_key=True)
     session_id = Column(Integer, ForeignKey("link_sessions.id"), index=True)
+    participant_id = Column(Integer, nullable=True, index=True)
+    guest_name = Column(String(120), default="")
     filename = Column(String(255))
     stored_name = Column(String(255))
     content_type = Column(String(120))
@@ -50,6 +74,8 @@ class SharedContact(Base):
     __tablename__ = "shared_contacts"
     id = Column(Integer, primary_key=True)
     session_id = Column(Integer, ForeignKey("link_sessions.id"), index=True)
+    participant_id = Column(Integer, nullable=True, index=True)
+    guest_name = Column(String(120), default="")
     name = Column(String(200), default="")
     tel = Column(String(100), default="")
     email = Column(String(200), default="")
@@ -59,6 +85,8 @@ class LocationPing(Base):
     __tablename__ = "location_pings"
     id = Column(Integer, primary_key=True)
     session_id = Column(Integer, ForeignKey("link_sessions.id"), index=True)
+    participant_id = Column(Integer, nullable=True, index=True)
+    guest_name = Column(String(120), default="")
     lat = Column(Float); lon = Column(Float); accuracy = Column(Float, nullable=True)
     created_at = Column(DateTime(timezone=True), default=now)
 

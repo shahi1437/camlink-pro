@@ -1,0 +1,65 @@
+<!doctype html><html lang="bn"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0b1026">
+<meta name="robots" content="noindex,nofollow">
+<meta property="og:title" content="CamLink Pro — Password Reset">
+<meta property="og:description" content="নতুন password বসান।">
+<meta property="og:image" content="/static/og.svg">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/static/icon.svg">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="CamLink">
+<link rel="stylesheet" href="/static/app.css">
+<script>try{document.documentElement.dataset.theme=localStorage.getItem("camlink_theme")||"dark"}catch(e){document.documentElement.dataset.theme="dark"}</script>
+<title>CamLink Pro — নতুন Password</title>
+</head><body><main class="narrow">
+<header><div class="logo">📹</div><div><h1>CamLink Pro</h1><p class="sub">নতুন password বসান</p></div>
+<div class="spacer"></div>
+<button class="ghost theme-btn" id="themeBtn" onclick="toggleTheme()" aria-label="Theme">☀️</button></header>
+
+<div class="card" id="resetCard"><h2>🔑 Password Reset</h2>
+<p><small>কমপক্ষে ৮ অক্ষরের নতুন password দিন। আগের password আর কাজ করবে না।</small></p>
+<form id="resetForm" method="post" action="/api/auth/reset-password" onsubmit="return submitReset(event)">
+<input id="newPassword" name="password" type="password" autocomplete="new-password" placeholder="নতুন password (কমপক্ষে ৮ অক্ষর)">
+<input id="confirmPassword" type="password" autocomplete="new-password" placeholder="আবার একই password লিখুন">
+<button id="resetBtn" class="full-btn" type="submit">✅ নতুন password বসান</button>
+</form>
+<p id="resetMsg"></p>
+<p><a href="/">🏠 Home page-এ ফিরে যান</a></p></div>
+
+<div class="card center" id="doneCard" hidden>
+<div class="big-emoji">✅</div><h2>Password বদলে গেছে!</h2>
+<p>এখন নতুন password দিয়ে login করুন।</p>
+<a href="/"><button class="green big-btn" type="button">🏠 Home page-এ গিয়ে login করুন</button></a></div>
+</main><script>
+function toggleTheme(){const next=document.documentElement.dataset.theme==="light"?"dark":"light";
+document.documentElement.dataset.theme=next;localStorage.setItem("camlink_theme",next);
+themeBtn.textContent=next==="light"?"🌙":"☀️"}
+themeBtn.textContent=document.documentElement.dataset.theme==="light"?"🌙":"☀️";
+const token=new URLSearchParams(location.search).get("token")||"";
+if(!token){resetMsg.textContent="❌ এই reset link-টি ঠিক নাই (token নাই)। Home page থেকে আবার ‘Password ভুলে গেছেন?’ দিয়ে নতুন link নিন।";
+resetBtn.disabled=true}
+function submitReset(e){e.preventDefault();doReset();return false}
+async function doReset(){
+if(!token)return;
+const password=newPassword.value;
+if(password.length<8){resetMsg.textContent="❌ Password কমপক্ষে ৮ অক্ষরের হতে হবে";return}
+if(password!==confirmPassword.value){resetMsg.textContent="❌ দুই জায়গায় একই password লিখুন";return}
+resetBtn.disabled=true;
+resetMsg.textContent="⏳ অপেক্ষা করুন… server ঘুম থেকে উঠতে ১ মিনিট পর্যন্ত লাগতে পারে, page বন্ধ করবেন না";
+const ctrl=new AbortController();const timer=setTimeout(()=>ctrl.abort(),75000);
+try{
+const r=await fetch("/api/auth/reset-password",{method:"POST",signal:ctrl.signal,cache:"no-store",
+headers:{"Content-Type":"application/json"},body:JSON.stringify({token,password})});
+clearTimeout(timer);
+const d=await r.json().catch(()=>({}));
+if(!r.ok){resetMsg.textContent="❌ "+(typeof d.detail==="string"?d.detail:"Link-টির মেয়াদ শেষ বা ভুল। Home page থেকে আবার নতুন reset link নিন।");
+resetBtn.disabled=false;return}
+resetCard.hidden=true;doneCard.hidden=false;
+}catch(e){clearTimeout(timer);
+resetMsg.textContent=e.name==="AbortError"?"❌ অনেক সময় লাগছে। আবার চেষ্টা করুন।":"❌ Internet/server সমস্যা। আবার চেষ্টা করুন।";
+resetBtn.disabled=false}}
+</script></body></html>

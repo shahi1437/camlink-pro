@@ -1,4 +1,4 @@
-# CamLink Pro v1.4.1
+# CamLink Pro v2.0.0
 
 Consent-first invite-link sharing: owner একটা link/QR পাঠায়, guest (Android Chrome / iPhone Safari)
 নিজে দেখে Allow করলেই শুধু camera, microphone, location, screen, বেছে দেওয়া file/contact share হয়।
@@ -22,6 +22,46 @@ Guest যেকোনো সময় বড় লাল বাটনে সব
 - TURN server config (env) + coturn docker-compose profile
 - HTTPS: Caddy reverse proxy (auto Let's Encrypt) docker-compose-এ
 - Visible ● LIVE indicator guest ও owner দুই পাশেই
+
+## v2.0.0 — Beautiful system (সুন্দর + পাকা)
+- **Password reset**: Login page-এ "Password ভুলে গেছেন?" → email-এ (Brevo/Resend/SMTP)
+  ৩০ মিনিটের single-use reset link। Token hash করে রাখা হয়; reset হইলে পুরানো সব
+  login token বাতিল (auth_version)। Account আছে কিনা বোঝা যায় না এমন generic reply।
+- **নতুন design**: owner + guest + admin — animated gradient, glass card, dark/light
+  toggle (মনে রাখে), profile avatar (নামের initials), dashboard stats card +
+  শেষ ৭ দিনের bar chart (`/api/stats`), invite share (WhatsApp/native share/copy),
+  WhatsApp/Facebook invite preview (Open Graph ছবি + কে invite করেছে)।
+- **Multi-guest**: এক invite link-এ একসাথে সর্বোচ্চ **৩ জন guest** (owner বেছে দিতে
+  পারে ১/২/৩)। প্রত্যেক guest-এর আলাদা consent, আলাদা WebRTC connection, owner-এর
+  screen-এ guest grid। একজন বন্ধ করলে বাকিরা চলতে থাকে; ৪র্থ জন "link full" দেখে।
+- **Recording**: সব guest-এর stream একসাথে record, auto-save নাম
+  `camlink-<guest>-<তারিখ-সময়>.webm`; guest-দের screen-এ ⏺ REC আগের মতোই।
+- **PWA**: service worker (`/sw.js`), install button, SVG icon,
+  guest-join notification service worker দিয়ে (app খোলা থাকলে)।
+- **বাংলা voice command**: owner page-এ 🎙️ বাটন — "লিংক বানাও" কইলেই invite,
+  "বন্ধ করো" = session stop, "রেকর্ড" = recording (Web Speech API, bn-BD;
+  Chrome/Edge-এ চলে, iPhone Safari-তে সাধারণত না)।
+- **TURN ready**: env বসাইলেই mobile-data NAT-এও video চলবে (নিচে free setup)।
+  `/health` + `/api/config` + admin-এ `turn_configured`, `db` (sqlite/postgresql) দেখায়।
+- **Postgres-ready**: `DATABASE_URL` free Postgres-এ বসাইলেই account restart-এও থাকবে
+  (নিচে Neon setup)। Migration নিজে নিজে নতুন column যোগ করে, পুরানো data থাকে।
+- Consent/LIVE/REC, fake-email block, OTP (OTP_ENABLED=1) — সব safeguard আগের মতোই।
+
+### Free TURN setup (mobile data-তে video পাকা করতে)
+1. metered.ca → free signup (card লাগে না) → "Open Relay" / TURN credentials নিন।
+2. Render → camlink-pro → Environment-এ বসান:
+   `TURN_URL=turn:openrelay.metered.ca:80,turn:openrelay.metered.ca:443,turns:openrelay.metered.ca:443`
+   `TURN_USERNAME=<metered username>`, `TURN_CREDENTIAL=<metered credential>`
+   (নিজের credential ব্যবহার করুন; public demo credential production-এ না।)
+3. Save → redeploy। `/health`-এ `"turn_configured": true` দেখলেই হইছে।
+   বিকল্প: নিজের server-এ coturn (docker-compose profile আছে)।
+
+### Free Postgres setup (account যেন মুছে না যায়)
+1. neon.tech → free signup → project বানান → connection string copy করুন
+   (`postgresql://...sslmode=require` আকারে)।
+2. Render → camlink-pro → Environment → `DATABASE_URL` = ওই string → Save।
+3. Redeploy-এর পর `/health`-এ `"db": "postgresql"` দেখলেই হইছে।
+   পুরানো SQLite account আসবে না — একবার নতুন করে register করতে হবে, তারপর থেকে থাকবে।
 
 ## v1.1.0 নতুন / What's new
 - সুন্দর app-এর মতো design (owner + guest), বাংলা/English toggle (মনে রাখে)

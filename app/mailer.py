@@ -1,4 +1,4 @@
-"""Send OTP email. Never fake-sends.
+"""Send OTP + password-reset email. Never fake-sends.
 
 Provider order (HTTPS first — Render's free plan blocks outbound SMTP
 ports 587/465, so plain SMTP fails there with a 502 on register):
@@ -81,7 +81,7 @@ def _post_json(provider: str, url: str, payload: dict, headers: dict, secret: st
     req = urllib.request.Request(
         url, data=json.dumps(payload).encode("utf-8"), method="POST",
         headers={"Content-Type": "application/json", "Accept": "application/json",
-                 "User-Agent": "CamLinkPro/1.5.0", **headers})
+                 "User-Agent": "CamLinkPro/2.0.0", **headers})
     try:
         with urllib.request.urlopen(req, timeout=TIMEOUT) as resp:
             status = getattr(resp, "status", 200) or 200
@@ -101,27 +101,27 @@ def _post_json(provider: str, url: str, payload: dict, headers: dict, secret: st
         raise MailError(f"{provider} email failed ({type(e).__name__})") from None
 
 
-def _send_resend(to_email: str, otp: str) -> None:
+def _send_resend(to_email: str, subject: str, body: str) -> None:
     key = _env("RESEND_API_KEY")
     _post_json("Resend", RESEND_URL,
                {"from": _env("MAIL_FROM") or RESEND_DEFAULT_FROM,
-                "to": [to_email], "subject": _subject(otp), "text": _body(otp)},
+                "to": [to_email], "subject": subject, "text": body},
                {"Authorization": f"Bearer {key}"}, key)
 
 
-def _send_brevo(to_email: str, otp: str) -> None:
+def _send_brevo(to_email: str, subject: str, body: str) -> None:
     key = _env("BREVO_API_KEY")
     sender = _sender()
     if not sender:
         raise MailError("Brevo email failed: set MAIL_FROM to a verified sender email")
     _post_json("Brevo", BREVO_URL,
                {"sender": {"name": "CamLink Pro", "email": _bare_email(sender)},
-                "to": [{"email": to_email}], "subject": _subject(otp),
-                "textContent": _body(otp)},
+                "to": [{"email": to_email}], "subject": subject,
+                "textContent": body},
                {"api-key": key}, key)
 
 
-def _send_smtp(to_email: str, otp: str) -> None:
+def _send_smtp(to_email: str, subject: str, body: str) -> None:
     host = _env("SMTP_HOST")
     port = int(_env("SMTP_PORT") or "587")
     user = _env("SMTP_USER")
@@ -130,10 +130,10 @@ def _send_smtp(to_email: str, otp: str) -> None:
     password = "".join(os.environ.get("SMTP_PASS", "").split())
     sender = _sender() or user
     msg = EmailMessage()
-    msg["Subject"] = _subject(otp)
+    msg["Subject"] = subject
     msg["From"] = sender
     msg["To"] = to_email
-    msg.set_content(_body(otp))
+    msg.set_content(body)
     if port == 465:
         with smtplib.SMTP_SSL(host, port, timeout=TIMEOUT,
                               context=ssl.create_default_context()) as s:
@@ -147,17 +147,34 @@ def _send_smtp(to_email: str, otp: str) -> None:
             s.send_message(msg)
 
 
-def send_otp_email(to_email: str, otp: str) -> None:
+def send_email(to_email: str, subject: str, body: str) -> None:
     """Raise on any failure; caller turns it into a clear Bangla error."""
     provider = mail_provider()
     if provider == "resend":
-        _send_resend(to_email, otp)
+        _send_resend(to_email, subject, body)
     elif provider == "brevo":
-        _send_brevo(to_email, otp)
+        _send_brevo(to_email, subject, body)
     elif provider == "smtp":
-        _send_smtp(to_email, otp)
+        _send_smtp(to_email, subject, body)
     elif _env("BREVO_API_KEY"):
         raise MailError("Brevo email failed: set MAIL_FROM to a verified sender email")
     else:
         raise MailError("OTP email is not configured "
                         "(set RESEND_API_KEY, BREVO_API_KEY+MAIL_FROM, or SMTP_*)")
+
+
+def send_otp_email(to_email: str, otp: str) -> None:
+    send_email(to_email, _subject(otp), _body(otp))
+
+
+def send_password_reset_email(to_email: str, reset_url: str) -> None:
+    """Reset link email (Brevo/Resend/SMTP, same provider order as OTP)."""
+    subject = "CamLink Pro — Password reset / পাসওয়ার্ড বদলান"
+    body = (f"আসসালামু আলাইকুম,\n\n"
+            f"CamLink Pro-র password বদলাতে এই link-এ চাপ দিন (৩০ মিনিটের মধ্যে):\n"
+            f"{reset_url}\n\n"
+            f"আপনি password reset চাননি হইলে এই email উপেক্ষা করুন — "
+            f"আপনার password আগেরটাই থাকবে।\n\n"
+            f"Reset your CamLink Pro password within 30 minutes:\n{reset_url}\n"
+            f"If you did not ask for this, ignore this email.\n")
+    send_email(to_email, subject, body)

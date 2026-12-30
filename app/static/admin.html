@@ -2,7 +2,7 @@
 <html lang="bn"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex,nofollow">
-<meta name="theme-color" content="#0f172a">
+<meta name="theme-color" content="#0b1026">
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/static/icon.svg">
@@ -10,37 +10,35 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="CamLink">
-
+<link rel="stylesheet" href="/static/app.css">
+<script>try{document.documentElement.dataset.theme=localStorage.getItem("camlink_theme")||"dark"}catch(e){document.documentElement.dataset.theme="dark"}</script>
 <title>CamLink Pro — Admin</title>
-<style>
-body{font-family:system-ui,sans-serif;margin:0;padding:16px;background:#0f172a;color:#e2e8f0}
-.card{background:#1e293b;border-radius:16px;padding:16px;margin:12px auto;max-width:1000px}
-input,button{padding:12px;border-radius:10px;border:1px solid #475569;font-size:16px}
-input{width:100%;box-sizing:border-box;background:#0f172a;color:#fff}
-button{background:#2563eb;color:#fff;border:0;width:100%;margin-top:10px;font-weight:700}
-table{width:100%;border-collapse:collapse;font-size:14px}
-th,td{padding:8px;border-bottom:1px solid #334155;text-align:left;word-break:break-word}
-.stats{display:flex;gap:10px;flex-wrap:wrap}.stat{background:#0f172a;border-radius:12px;padding:12px;min-width:110px}
-.stat b{font-size:26px;display:block}.warn{background:#422006;border:1px solid #92400e;padding:12px;border-radius:12px}
-.scroll{overflow-x:auto}
-</style></head><body>
+</head><body><main>
+<header><div class="logo">👑</div><div><h1>CamLink Pro Admin</h1></div>
+<div class="spacer"></div>
+<button class="ghost theme-btn" id="themeBtn" onclick="toggleTheme()" aria-label="Theme">☀️</button>
+<a href="/"><button class="ghost" type="button">🏠 Home</button></a></header>
 <div class="card">
-<h1>👑 CamLink Pro Admin</h1>
 <p id="hint">দেখতেছি তুমি login করা আছো কিনা…</p>
 <div class="warn">⚠️ User-দের password hash করে রাখা হয়, আসল password কেউ দেখতে পারে না — এই panel-এও কখনো দেখানো হয় না।<br>
 Passwords are stored hashed and are never shown here.</div>
 <p id="msg"></p>
-<details style="margin-top:14px">
-<summary style="cursor:pointer;color:#93c5fd">Admin key দিয়ে ঢুকুন (শুধু দরকার হইলে)</summary>
+<details>
+<summary>Admin key দিয়ে ঢুকুন (শুধু দরকার হইলে)</summary>
 <p><input id="adminKey" type="password" placeholder="ADMIN_KEY" autocomplete="off"></p>
-<button id="loadBtn" onclick="loadAdmin(true)">Key দিয়ে দেখাও</button>
+<button id="loadBtn" class="full-btn" onclick="loadAdmin(true)">Key দিয়ে দেখাও</button>
 </details>
 </div>
 <div id="out"></div>
-<script>
+</main><script>
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const fmt=s=>s?new Date(s).toLocaleString():"—";
+function toggleTheme(){const next=document.documentElement.dataset.theme==="light"?"dark":"light";
+document.documentElement.dataset.theme=next;localStorage.setItem("camlink_theme",next);
+themeBtn.textContent=next==="light"?"🌙":"☀️"}
+themeBtn.textContent=document.documentElement.dataset.theme==="light"?"🌙":"☀️";
 document.getElementById("adminKey").value=sessionStorage.getItem("camlink_admin_key")||"";
+function badge(label,value,cls){return `<span class="badge ${cls||""}">${esc(label)}: ${esc(value)}</span>`}
 async function loadAdmin(useKey){
   const msg=document.getElementById("msg"), hint=document.getElementById("hint");
   const jwt=localStorage.getItem("camlink_jwt")||"";
@@ -49,7 +47,7 @@ async function loadAdmin(useKey){
   if(useKey&&key) headers["X-Admin-Key"]=key;
   else if(jwt) headers["Authorization"]="Bearer "+jwt;
   else if(key) headers["X-Admin-Key"]=key;
-  else { hint.innerHTML='আগে home page-এ <b>নিজের email</b> দিয়ে login/register করো, তারপর এখানে ফিরে আসো।<br><br><a href="/" style="display:block;text-align:center;background:#2563eb;color:#fff;padding:14px;border-radius:10px;font-weight:700;text-decoration:none">🏠 Home page-এ যাও, login করো</a>'; return; }
+  else { hint.innerHTML='আগে home page-এ <b>নিজের email</b> দিয়ে login/register করো, তারপর এখানে ফিরে আসো।<br><br><a href="/" style="display:block;text-align:center;background:linear-gradient(135deg,#7c3aed,#2563eb);color:#fff;padding:14px;border-radius:12px;font-weight:700;text-decoration:none">🏠 Home page-এ যাও, login করো</a>'; return; }
   msg.textContent="⏳ Loading… server ঘুম থেকে উঠতে ১ মিনিট পর্যন্ত লাগতে পারে, page বন্ধ কইরো না।";
   try{
     const ctrl=new AbortController();const timer=setTimeout(()=>ctrl.abort(),75000);
@@ -64,7 +62,7 @@ async function loadAdmin(useKey){
       hint.innerHTML=(r.status===403
         ? 'তুমি এখন <b>'+esc(cur||"অন্য account")+'</b> দিয়ে login করা, এইটা admin না।<br>Admin হইতে <b>shahidurrahmanshahi706@gmail.com</b> দিয়ে login করতে হইবো।'
         : 'Login করা নাই বা login মেয়াদ শেষ। Home page-এ <b>shahidurrahmanshahi706@gmail.com</b> দিয়ে login/register করো।')
-        +'<br><br><button onclick="localStorage.removeItem(\'camlink_jwt\');localStorage.removeItem(\'camlink_email\');location.href=\'/\'" style="background:#dc2626">🚪 Logout কইরা নিজের Gmail দিয়ে login করো</button>';
+        +'<br><br><button onclick="localStorage.removeItem(\'camlink_jwt\');localStorage.removeItem(\'camlink_email\');location.href=\'/\'" class="red full-btn">🚪 Logout কইরা নিজের Gmail দিয়ে login করো</button>';
       msg.textContent="";
       return;
     }
@@ -73,16 +71,33 @@ async function loadAdmin(useKey){
     if(headers["X-Admin-Key"]) sessionStorage.setItem("camlink_admin_key",key);
     hint.textContent="✅ ঢুকছো! নিচে দেখো কারা site চালাইতেছে।";
     msg.textContent="";
+    const otpOn=(d.otp_enabled??d.otp);
+    const badges=
+      badge("🗄 DB",d.db||"—","info")+
+      badge("📧 Mail",d.mail_provider||d.mail||"—",(d.mail_provider||d.mail)?"ok":"warn")+
+      badge("🌐 TURN",d.turn_configured?"✅ চালু":"⚠️ চালু নাই",d.turn_configured?"ok":"warn")+
+      badge("🔢 OTP",otpOn?"✅ চালু":"বন্ধ",otpOn?"ok":"");
+    const byStatus=d.by_status||d.sessions_by_status||(d.recent_sessions||[]).reduce((acc,s)=>{acc[s.status]=(acc[s.status]||0)+1;return acc},{});
+    const statusMax=Math.max(1,...Object.values(byStatus).map(v=>+v||0));
+    const statusChart=Object.keys(byStatus).length?`<div class="hbars">`+
+      Object.entries(byStatus).map(([k,v])=>`<div class="hbar-row"><div class="hbar-label">${esc(k)}</div>
+      <div class="hbar-track"><div class="hbar-fill" style="width:${Math.round((+v||0)/statusMax*100)}%"></div></div>
+      <div class="hbar-count">${esc(v)}</div></div>`).join("")+`</div>`:"";
     const users=d.users.map(u=>`<tr><td>${esc(u.name)||"—"}</td><td>${esc(u.email)}</td><td>${fmt(u.registered_at)}</td><td>${fmt(u.last_login_at)}</td><td>${u.sessions}</td><td>${u.active_sessions}</td></tr>`).join("");
-    const sess=d.recent_sessions.map(s=>`<tr><td>#${s.id}</td><td>${esc(s.owner_name)}<br><small>${esc(s.owner_email)}</small></td><td>${esc(s.title)}</td><td>${esc(s.status)}${s.guest_connected?" ● guest":""}</td><td>${esc(s.guest_name)||"—"}</td><td>${fmt(s.created_at)}</td></tr>`).join("");
+    const sess=d.recent_sessions.map(s=>{const names=Array.isArray(s.guests)?s.guests.map(g=>g.name||g.guest_name).filter(Boolean).join(", "):"";
+      return `<tr><td>#${s.id}</td><td>${esc(s.owner_name)}<br><small>${esc(s.owner_email)}</small></td><td>${esc(s.title)}</td><td>${esc(s.status)}${s.guest_connected?" ● guest":""}</td><td>${esc(names||s.guest_name)||"—"}<br><small>👥 ${s.guest_count??(Array.isArray(s.guests)?s.guests.length:"-")}/${s.max_guests??"-"}</small></td><td>${fmt(s.created_at)}</td></tr>`}).join("");
     const audit=Object.entries(d.audit_summary).map(([k,v])=>`<tr><td>${esc(k)}</td><td>${v}</td></tr>`).join("");
+    const extraStats=(d.total_guests!=null?`<div class="stat"><b>${esc(d.total_guests)}</b><span>মোট guest</span></div>`:"")+
+      (d.total_files!=null?`<div class="stat"><b>${esc(d.total_files)}</b><span>মোট file</span></div>`:"");
     document.getElementById("out").innerHTML=`
-    <div class="card"><div class="stats">
-      <div class="stat"><b>${d.total_users}</b>মোট user</div>
-      <div class="stat"><b>${d.total_sessions}</b>মোট session</div>
-      <div class="stat"><b>${d.active_sessions}</b>Active session</div>
-      <div class="stat"><b>v${esc(d.version)}</b>Version</div>
-    </div><p>${esc(d.note)}</p></div>
+    <div class="card"><p>${badges}</p><div class="stats">
+      <div class="stat"><b>${d.total_users}</b><span>মোট user</span></div>
+      <div class="stat"><b>${d.total_sessions}</b><span>মোট session</span></div>
+      <div class="stat"><b>${d.active_sessions}</b><span>Active session</span></div>
+      ${extraStats}
+      <div class="stat"><b>v${esc(d.version)}</b><span>Version</span></div>
+    </div><p>${esc(d.note)}</p>
+    <h3>📊 Session status</h3>${statusChart}</div>
     <div class="card"><h2>👥 Users (কারা register করছে)</h2><div class="scroll"><table>
       <tr><th>নাম</th><th>Email</th><th>Register</th><th>শেষ login</th><th>Session</th><th>Active</th></tr>${users||'<tr><td colspan="6">কোনো user নাই</td></tr>'}
     </table></div></div>

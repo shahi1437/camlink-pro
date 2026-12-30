@@ -12,17 +12,21 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from .db import Base, engine, get_db, SessionLocal
-from .models import Owner, LinkSession, SharedFile, SharedContact, LocationPing, AuditLog, now
+from .db import Base, engine, get_db, SessionLocal, db_type
+from .models import (Owner, LinkSession, SharedFile, SharedContact, LocationPing,
+                     AuditLog, GuestParticipant, now)
 from .security import (hash_password, verify_password, hash_token, new_token,
-                       make_jwt, verify_jwt, JWT_DAYS, new_otp, hash_otp, verify_otp)
+                       make_jwt, verify_jwt, verify_jwt_full, JWT_DAYS,
+                       new_otp, hash_otp, verify_otp)
 from .emailcheck import validate_email, FAKE_MSG
-from .mailer import mail_configured, mail_provider, send_otp_email, otp_test_mode
+from .mailer import (mail_configured, mail_provider, send_otp_email,
+                     send_password_reset_email, otp_test_mode)
 
 log = logging.getLogger(__name__)
 from .ratelimit import rate_limit
 
-VERSION = "1.5.0"
+VERSION = "2.0.0"
+MAX_GUESTS = 3  # one invite link, up to 3 consented guests at once
 
 def otp_enabled() -> bool:
     """Email OTP is OFF by default (simple register/login). Set OTP_ENABLED=1 to turn it on later."""
@@ -35,26 +39,51 @@ ALLOWED_PERMISSIONS = {"camera", "microphone", "location", "screen", "files", "c
 ALLOWED_FILE_TYPES = ("image/", "video/", "audio/", "application/pdf", "text/plain")
 
 Base.metadata.create_all(bind=engine)
-# lightweight migration for existing DBs (create_all does not add columns)
+# lightweight migration for existing DBs (create_all does not add columns).
+# Safe on SQLite + Postgres; each missing column is added once, existing
+# rows keep working (pre-OTP accounts stay verified, old sessions get
+# max_guests=3, auth_version=0 so existing 30-day logins stay valid).
 try:
     from sqlalchemy import inspect as _inspect, text as _text
-    _cols = [c["name"] for c in _inspect(engine).get_columns("owners")]
-    _add = {"last_login_at": "TIMESTAMP WITH TIME ZONE", "email_verified": "BOOLEAN",
-            "otp_hash": "VARCHAR(128)", "otp_expires_at": "TIMESTAMP WITH TIME ZONE",
-            "otp_attempts": "INTEGER", "otp_last_sent_at": "TIMESTAMP WITH TIME ZONE"}
+    _TS = "TIMESTAMP WITH TIME ZONE"
+    _MIGRATIONS = {
+        "owners": {"last_login_at": _TS, "email_verified": "BOOLEAN",
+                   "otp_hash": "VARCHAR(128)", "otp_expires_at": _TS,
+                   "otp_attempts": "INTEGER", "otp_last_sent_at": _TS,
+                   "reset_token_hash": "VARCHAR(128)", "reset_expires_at": _TS,
+                   "reset_last_sent_at": _TS, "auth_version": "INTEGER DEFAULT 0"},
+        "link_sessions": {"max_guests": "INTEGER DEFAULT 3"},
+        "shared_files": {"participant_id": "INTEGER", "guest_name": "VARCHAR(120)"},
+        "shared_contacts": {"participant_id": "INTEGER", "guest_name": "VARCHAR(120)"},
+        "location_pings": {"participant_id": "INTEGER", "guest_name": "VARCHAR(120)"},
+    }
+    _insp = _inspect(engine)
     with engine.begin() as _conn:
-        for _col, _type in _add.items():
-            if _col not in _cols:
-                _conn.execute(_text(f"ALTER TABLE owners ADD COLUMN {_col} {_type}"))
-        if "email_verified" not in _cols:  # accounts from before OTP stay active
-            _conn.execute(_text("UPDATE owners SET email_verified = TRUE"))
+        for _table, _add in _MIGRATIONS.items():
+            if not _insp.has_table(_table):
+                continue
+            _cols = [c["name"] for c in _insp.get_columns(_table)]
+            for _col, _type in _add.items():
+                if _col not in _cols:
+                    _conn.execute(_text(f"ALTER TABLE {_table} ADD COLUMN {_col} {_type}"))
+            if _table == "owners" and "email_verified" not in _cols:
+                _conn.execute(_text("UPDATE owners SET email_verified = TRUE"))
+            if _table == "owners" and "auth_version" not in _cols:
+                _conn.execute(_text("UPDATE owners SET auth_version = 0"))
+            if _table == "link_sessions" and "max_guests" not in _cols:
+                _conn.execute(_text("UPDATE link_sessions SET max_guests = 3"))
 except Exception:
-    pass
+    log.exception("column migration failed (continuing; create_all already ran)")
 app = FastAPI(title="CamLink Pro", version=VERSION)
 app.mount("/static", StaticFiles(directory=Path(__file__).parent / "static"), name="static")
 
-# live websocket peers: session_id -> {role: websocket}
-peers: dict[int, dict[str, WebSocket]] = {}
+# live websocket peers: session_id -> {peer_key: (websocket, loop)}
+# peer_key is "owner" or "guest:<participant_id>" (multi-guest, max 3).
+# Legacy single-guest sockets without a participant use "guest:0".
+peers: dict[int, dict[str, tuple]] = {}
+
+def guest_key(pid) -> str:
+    return f"guest:{int(pid or 0)}"
 
 def audit(db, event, owner_id=None, session_id=None, detail="", ip=""):
     db.add(AuditLog(event=event, owner_id=owner_id, session_id=session_id, detail=detail[:500], ip=ip))
@@ -66,10 +95,20 @@ def client_ip(request: Request) -> str:
         return fwd.split(",")[0].strip()
     return request.client.host if request.client else ""
 
+def owner_from_token(token: str, db: Session):
+    """JWT -> Owner, honoring auth_version (password reset kills old logins)."""
+    parsed = verify_jwt_full(token) if token else None
+    if not parsed:
+        return None
+    oid, ver = parsed
+    owner = db.get(Owner, oid)
+    if not owner or int(owner.auth_version or 0) != ver:
+        return None
+    return owner
+
 def current_owner(authorization: str = Header(default=""), db: Session = Depends(get_db)) -> Owner:
     token = authorization.removeprefix("Bearer ").strip()
-    oid = verify_jwt(token) if token else None
-    owner = db.get(Owner, oid) if oid else None
+    owner = owner_from_token(token, db)
     if not owner:
         raise HTTPException(401, "Login required / লগইন করুন")
     if otp_enabled() and not owner.email_verified:
@@ -97,7 +136,20 @@ def guest_session(db, token: str) -> LinkSession:
         raise HTTPException(410, f"Session is {s.status}")
     return s
 
-def session_dict(s: LinkSession, owner: Owner | None = None):
+def participant_dict(part: GuestParticipant, sid: int):
+    return {"id": part.id, "name": part.name or "", "status": part.status,
+            "granted_permissions": [x for x in (part.granted_permissions or "").split(",") if x],
+            "connected": guest_key(part.id) in peers.get(sid, {}),
+            "joined_at": part.joined_at.isoformat() if part.joined_at else None,
+            "ended_at": part.ended_at.isoformat() if part.ended_at else None}
+
+def session_dict(s: LinkSession, owner: Owner | None = None, db: Session | None = None):
+    parts = []
+    if db is not None:
+        parts = (db.query(GuestParticipant).filter_by(session_id=s.id)
+                 .order_by(GuestParticipant.id).all())
+    active = [x for x in parts if x.status == "active"]
+    peer_keys = peers.get(s.id, {})
     return {
         "id": s.id, "title": s.title, "status": s.status,
         "owner_name": owner.display_name or owner.email if owner else "",
@@ -109,23 +161,44 @@ def session_dict(s: LinkSession, owner: Owner | None = None):
         "expires_at": s.expires_at.isoformat() if s.expires_at else None,
         "started_at": s.started_at.isoformat() if s.started_at else None,
         "ended_at": s.ended_at.isoformat() if s.ended_at else None,
-        "guest_connected": "guest" in peers.get(s.id, {}),
-        "owner_connected": "owner" in peers.get(s.id, {}),
+        "max_guests": int(s.max_guests or MAX_GUESTS),
+        "guest_count": len(active),
+        "guests": [participant_dict(x, s.id) for x in parts],
+        "guest_connected": any(k.startswith("guest:") for k in peer_keys),
+        "owner_connected": "owner" in peer_keys,
     }
 
-async def broadcast(sid: int, msg: dict, exclude_role: str | None = None):
+async def _send_peer(sid: int, key: str, msg: dict):
+    entry = peers.get(sid, {}).get(key)
+    if not entry:
+        return
+    ws, loop = entry
     current = asyncio.get_running_loop()
-    for role, (ws, loop) in list(peers.get(sid, {}).items()):
-        if role == exclude_role:
+    try:
+        if loop is current:
+            await ws.send_json(msg)
+        else:  # peer socket lives on another event loop (e.g. tests)
+            fut = asyncio.run_coroutine_threadsafe(ws.send_json(msg), loop)
+            await asyncio.wrap_future(fut)
+    except Exception:
+        peers.get(sid, {}).pop(key, None)
+
+async def broadcast(sid: int, msg: dict, exclude_role: str | None = None,
+                    exclude_key: str | None = None, only_key: str | None = None,
+                    only_guests: bool = False):
+    """Route a message: everyone / one peer / guests only, minus exclusions."""
+    for key in list(peers.get(sid, {})):
+        if only_key and key != only_key:
             continue
-        try:
-            if loop is current:
-                await ws.send_json(msg)
-            else:  # peer socket lives on another event loop (e.g. tests)
-                fut = asyncio.run_coroutine_threadsafe(ws.send_json(msg), loop)
-                await asyncio.wrap_future(fut)
-        except Exception:
-            peers.get(sid, {}).pop(role, None)
+        if only_guests and not key.startswith("guest:"):
+            continue
+        if exclude_key and key == exclude_key:
+            continue
+        if exclude_role == "owner" and key == "owner":
+            continue
+        if exclude_role == "guest" and key.startswith("guest:"):
+            continue
+        await _send_peer(sid, key, msg)
 
 # ---------- schemas ----------
 class AuthIn(BaseModel):
@@ -136,6 +209,12 @@ class CreateSessionIn(BaseModel):
     title: str = "CamLink session"
     permissions: list[str] = ["camera", "microphone"]
     expiry_minutes: int = Field(default=10, ge=5, le=1440)
+    max_guests: int = Field(default=MAX_GUESTS, ge=1, le=MAX_GUESTS)
+class ForgotIn(BaseModel):
+    email: str
+class ResetIn(BaseModel):
+    token: str
+    password: str = Field(min_length=8)
 class ConsentIn(BaseModel):
     guest_name: str = ""
     granted_permissions: list[str]
@@ -160,11 +239,64 @@ def home(): return page("owner.html")
 @app.get("/admin", response_class=HTMLResponse)
 def admin_page(): return page("admin.html")
 
+def _base_url(request: Request) -> str:
+    proto = request.headers.get("x-forwarded-proto", request.url.scheme).split(",")[0].strip()
+    host = request.headers.get("x-forwarded-host", request.url.netloc).split(",")[0].strip()
+    if host.endswith(".onrender.com"):
+        proto = "https"
+    return f"{proto}://{host}"
+
 @app.get("/join/{token}", response_class=HTMLResponse)
-def join_page(token: str): return page("guest.html")
+def join_page(token: str, request: Request, db: Session = Depends(get_db)):
+    """Guest page with invite preview (Open Graph) so WhatsApp/Facebook
+    show a nice card: who invited + session title + CamLink image.
+    The preview reveals only owner display name + title, same as the
+    consent page itself; no permission is granted by opening the link."""
+    import html as _html
+    title, desc = "CamLink Pro invite", "আপনাকে CamLink Pro-তে invite করা হয়েছে। Allow না করলে কিছুই চালু হবে না।"
+    row = db.query(LinkSession).filter_by(guest_token_hash=hash_token(token)).first()
+    if row:
+        owner = db.get(Owner, row.owner_id)
+        who = (owner.display_name or "CamLink Pro") if owner else "CamLink Pro"
+        title = f"{who} — CamLink Pro invite"
+        desc = (f"“{row.title}” · Allow করলেই শুধু camera/mic চালু হবে, "
+                f"যেকোনো সময় বন্ধ করা যাবে। / Nothing turns on until you tap Allow.")
+    base = _base_url(request)
+    text = (Path(__file__).parent / "static" / "guest.html").read_text(encoding="utf-8")
+    text = (text.replace("__OG_TITLE__", _html.escape(title, quote=True))
+                .replace("__OG_DESC__", _html.escape(desc, quote=True))
+                .replace("__OG_IMAGE__", f"{base}/static/og.svg")
+                .replace("__OG_URL__", f"{base}/join/{token}"))
+    return HTMLResponse(text, headers={"Cache-Control": "no-cache, no-store, must-revalidate",
+                                       "Pragma": "no-cache", "Expires": "0"})
+
+@app.get("/reset-password", response_class=HTMLResponse)
+def reset_page(): return page("reset.html")
+
+@app.get("/sw.js")
+def service_worker():
+    """PWA service worker at root scope (install + notifications)."""
+    return Response((Path(__file__).parent / "static" / "sw.js").read_text(encoding="utf-8"),
+                    media_type="application/javascript",
+                    headers={"Cache-Control": "no-cache", "Service-Worker-Allowed": "/"})
+
+def turn_configured() -> bool:
+    return bool(os.environ.get("TURN_URL") or os.environ.get("TURN_URLS"))
 
 @app.get("/health")
-def health(): return {"ok": True, "version": VERSION, "otp_enabled": otp_enabled()}
+def health():
+    # db type only (sqlite/postgresql) — never the DATABASE_URL itself
+    return {"ok": True, "version": VERSION, "otp_enabled": otp_enabled(),
+            "db": db_type(), "mail_provider": mail_provider(),
+            "mail_configured": mail_configured(),
+            "turn_configured": turn_configured(), "max_guests": MAX_GUESTS}
+
+@app.get("/api/config")
+def public_config():
+    """Safe public config for the UI (no secrets, no credentials)."""
+    return {"version": VERSION, "otp_enabled": otp_enabled(), "db": db_type(),
+            "mail_configured": mail_configured(),
+            "turn_configured": turn_configured(), "max_guests": MAX_GUESTS}
 
 @app.get("/manifest.webmanifest")
 def manifest():
@@ -173,19 +305,27 @@ def manifest():
         "name": "CamLink Pro", "short_name": "CamLink",
         "start_url": "/", "scope": "/", "display": "standalone",
         "background_color": "#0b1026", "theme_color": "#0b1026",
+        "description": "Consent-first camera/mic sharing by invite link",
+        "categories": ["utilities", "communication"],
         "icons": [{"src": "/static/icon.svg", "sizes": "any",
                    "type": "image/svg+xml", "purpose": "any"}]},
         media_type="application/manifest+json")
 
 @app.get("/api/ice-servers")
 def ice_servers():
+    """STUN always; TURN when env is set (needed on strict mobile NATs).
+    Free TURN: Metered Open Relay (metered.ca, free tier, no card) or
+    self-host coturn. Set TURN_URL (comma list ok, turn:/turns:),
+    TURN_USERNAME, TURN_CREDENTIAL in Render env — see README.
+    Aliases TURN_URLS / TURN_USER / TURN_PASSWORD also accepted."""
     servers = [{"urls": [u.strip() for u in os.environ.get(
         "STUN_URL", "stun:stun.l.google.com:19302,stun:stun1.l.google.com:19302").split(",") if u.strip()]}]
-    if os.environ.get("TURN_URL"):
-        servers.append({"urls": [u.strip() for u in os.environ["TURN_URL"].split(",") if u.strip()],
-                        "username": os.environ.get("TURN_USERNAME", ""),
-                        "credential": os.environ.get("TURN_CREDENTIAL", "")})
-    return {"iceServers": servers}
+    turn_urls = os.environ.get("TURN_URL") or os.environ.get("TURN_URLS") or ""
+    if turn_urls:
+        servers.append({"urls": [u.strip() for u in turn_urls.split(",") if u.strip()],
+                        "username": os.environ.get("TURN_USERNAME") or os.environ.get("TURN_USER", ""),
+                        "credential": os.environ.get("TURN_CREDENTIAL") or os.environ.get("TURN_PASSWORD", "")})
+    return {"iceServers": servers, "turn_configured": turn_configured()}
 
 # ---------- owner auth (real email; OTP optional, OFF by default) ----------
 OTP_TTL_MIN, OTP_MAX_ATTEMPTS, OTP_COOLDOWN_SEC = 10, 5, 60
@@ -200,7 +340,8 @@ def _real_email_or_422(raw: str) -> str:
         raise HTTPException(422, FAKE_MSG)
 
 def _auth_ok(owner):
-    return {"token": make_jwt(owner.id), "email": owner.email, "otp_required": False,
+    return {"token": make_jwt(owner.id, auth_version=int(owner.auth_version or 0)),
+            "email": owner.email, "otp_required": False,
             "display_name": owner.display_name or "", "expires_in_days": JWT_DAYS}
 
 def _send_otp(db, owner, request) -> dict:
@@ -329,11 +470,71 @@ def login(body: AuthIn, request: Request, db: Session = Depends(get_db)):
     audit(db, "owner_login", owner_id=owner.id, ip=client_ip(request))
     return _auth_ok(owner)
 
+RESET_TTL_MIN, RESET_COOLDOWN_SEC = 30, 60
+RESET_GENERIC_MSG = ("ওই email-এ account থাকলে password reset link পাঠানো হয়েছে — "
+                     "inbox/spam দেখুন / If that email has an account, a reset link was sent")
+
+@app.post("/api/auth/forgot-password")
+def forgot_password(body: ForgotIn, request: Request, db: Session = Depends(get_db)):
+    """Email a single-use reset link. Generic reply either way so nobody
+    can probe which emails have accounts. Token stored hashed only."""
+    rate_limit(request, "auth", 60)
+    email = _real_email_or_422(body.email)  # fake/disposable blocked here too
+    if not otp_test_mode() and not mail_configured():
+        raise HTTPException(503, "Password reset mail setup এখনো হয়নি — site owner-কে mail setup করতে হবে "
+                                 "(BREVO_API_KEY / RESEND_API_KEY / SMTP) / Reset email setup is pending")
+    owner = db.query(Owner).filter_by(email=email).first()
+    out = {"message": RESET_GENERIC_MSG}
+    if not owner:
+        return out
+    if owner.reset_last_sent_at:
+        wait = RESET_COOLDOWN_SEC - (now() - aware(owner.reset_last_sent_at)).total_seconds()
+        if wait > 0:
+            return out  # silently respect cooldown, same generic reply
+    token = new_token()
+    owner.reset_token_hash = hash_token(token)
+    owner.reset_expires_at = now() + timedelta(minutes=RESET_TTL_MIN)
+    owner.reset_last_sent_at = now()
+    db.commit()
+    reset_url = f"{_base_url(request)}/reset-password?token={token}"
+    if otp_test_mode():
+        out["test_reset_token"] = token  # tests only, never in production
+    else:
+        try:
+            send_password_reset_email(owner.email, reset_url)
+        except Exception as e:
+            log.warning("reset mail failed: %s", type(e).__name__)  # type only, no secrets
+            audit(db, "password_reset_mail_failed", owner_id=owner.id, ip=client_ip(request))
+            raise HTTPException(502, "Reset mail পাঠানো যায়নি — একটু পরে আবার চেষ্টা করুন / Could not send reset email")
+    audit(db, "password_reset_requested", owner_id=owner.id, ip=client_ip(request))
+    return out
+
+@app.post("/api/auth/reset-password")
+def reset_password(body: ResetIn, request: Request, db: Session = Depends(get_db)):
+    rate_limit(request, "auth", 60)
+    token = (body.token or "").strip()
+    if not token:
+        raise HTTPException(422, "Reset link ঠিক নাই — আবার forgot password করুন / Invalid reset link")
+    owner = db.query(Owner).filter_by(reset_token_hash=hash_token(token)).first()
+    if not owner or not owner.reset_expires_at or aware(owner.reset_expires_at) < now():
+        raise HTTPException(410, "Reset link-এর মেয়াদ শেষ — আবার forgot password করুন / Reset link expired, request a new one")
+    owner.password_hash = hash_password(body.password)
+    owner.reset_token_hash = None; owner.reset_expires_at = None  # single use
+    owner.email_verified = True  # clicking the emailed link proves the inbox
+    owner.otp_hash = None; owner.otp_expires_at = None; owner.otp_attempts = 0
+    owner.auth_version = int(owner.auth_version or 0) + 1  # old logins die now
+    db.commit()
+    audit(db, "password_reset_done", owner_id=owner.id, ip=client_ip(request))
+    return {"message": "✅ Password বদলানো হয়েছে — এখন নতুন password দিয়ে Login করুন / Password changed, please login",
+            "email": owner.email}
+
 @app.get("/api/me")
 def me(owner: Owner = Depends(current_owner)):
     """Session check: 200 = saved login still valid (30-day JWT)."""
-    return {"id": owner.id, "email": owner.email,
-            "display_name": owner.display_name or "",
+    name = owner.display_name or ""
+    initials = "".join(w[0] for w in (name or owner.email).replace("@", " ").split()[:2]).upper() or "C"
+    return {"id": owner.id, "email": owner.email, "display_name": name,
+            "initials": initials, "email_verified": bool(owner.email_verified),
             "last_login_at": owner.last_login_at.isoformat() if owner.last_login_at else None}
 
 # ---------- sessions (owner) ----------
@@ -347,22 +548,19 @@ def create_session(body: CreateSessionIn, request: Request, owner: Owner = Depen
     s = LinkSession(owner_id=owner.id, title=body.title[:200],
                     guest_token_hash=hash_token(token),
                     requested_permissions=",".join(perms),
+                    max_guests=max(1, min(MAX_GUESTS, body.max_guests)),
                     expires_at=now() + timedelta(minutes=body.expiry_minutes))
     db.add(s); db.commit(); db.refresh(s)
     audit(db, "session_created", owner.id, s.id, ",".join(perms), client_ip(request))
-    proto = request.headers.get("x-forwarded-proto", request.url.scheme).split(",")[0].strip()
-    host = request.headers.get("x-forwarded-host", request.url.netloc).split(",")[0].strip()
-    if host.endswith(".onrender.com"):
-        proto = "https"  # camera/mic require a secure context
-    base = f"{proto}://{host}"
-    return {**session_dict(s, owner), "invite_url": f"{base}/join/{token}", "guest_token": token}
+    base = _base_url(request)  # https behind proxy; camera/mic need secure context
+    return {**session_dict(s, owner, db), "invite_url": f"{base}/join/{token}", "guest_token": token}
 
 @app.get("/api/sessions")
 def list_sessions(owner: Owner = Depends(current_owner), db: Session = Depends(get_db)):
     rows = db.query(LinkSession).filter_by(owner_id=owner.id).order_by(LinkSession.id.desc()).limit(100).all()
     for s in rows:
         session_or_404(db, s.id)
-    return [session_dict(s, owner) for s in rows]
+    return [session_dict(s, owner, db) for s in rows]
 
 @app.get("/api/sessions/{sid}")
 def get_session(sid: int, owner: Owner = Depends(current_owner), db: Session = Depends(get_db)):
@@ -371,10 +569,13 @@ def get_session(sid: int, owner: Owner = Depends(current_owner), db: Session = D
     files = db.query(SharedFile).filter_by(session_id=sid).all()
     contacts = db.query(SharedContact).filter_by(session_id=sid).all()
     pings = db.query(LocationPing).filter_by(session_id=sid).order_by(LocationPing.id.desc()).limit(20).all()
-    return {**session_dict(s, owner),
-            "files": [{"id": f.id, "filename": f.filename, "size": f.size, "content_type": f.content_type} for f in files],
-            "contacts": [{"name": c.name, "tel": c.tel, "email": c.email} for c in contacts],
+    return {**session_dict(s, owner, db),
+            "files": [{"id": f.id, "filename": f.filename, "size": f.size, "content_type": f.content_type,
+                       "participant_id": f.participant_id, "guest_name": f.guest_name or ""} for f in files],
+            "contacts": [{"name": c.name, "tel": c.tel, "email": c.email,
+                          "participant_id": c.participant_id, "guest_name": c.guest_name or ""} for c in contacts],
             "locations": [{"lat": p.lat, "lon": p.lon, "accuracy": p.accuracy,
+                           "participant_id": p.participant_id, "guest_name": p.guest_name or "",
                            "at": p.created_at.isoformat() if p.created_at else None} for p in pings]}
 
 @app.post("/api/sessions/{sid}/revoke")
@@ -384,7 +585,7 @@ async def revoke_session(sid: int, owner: Owner = Depends(current_owner), db: Se
     s.status = "revoked"; s.ended_at = now(); db.commit()
     audit(db, "session_revoked", owner.id, sid)
     await broadcast(sid, {"type": "stopped", "by": "owner"})
-    return session_dict(s, owner)
+    return session_dict(s, owner, db)
 
 @app.post("/api/sessions/{sid}/stop")
 async def owner_stop(sid: int, owner: Owner = Depends(current_owner), db: Session = Depends(get_db)):
@@ -393,7 +594,7 @@ async def owner_stop(sid: int, owner: Owner = Depends(current_owner), db: Sessio
     s.status = "stopped"; s.ended_at = now(); db.commit()
     audit(db, "session_stopped_owner", owner.id, sid)
     await broadcast(sid, {"type": "stopped", "by": "owner"})
-    return session_dict(s, owner)
+    return session_dict(s, owner, db)
 
 @app.get("/api/sessions/{sid}/qr.svg")
 def session_qr(sid: int, url: str, owner: Owner = Depends(current_owner), db: Session = Depends(get_db)):
@@ -416,6 +617,37 @@ def download_file(sid: int, fid: int, owner: Owner = Depends(current_owner), db:
     audit(db, "file_downloaded", owner.id, sid, f.filename)
     return FileResponse(path, filename=f.filename, media_type=f.content_type)
 
+@app.get("/api/stats")
+def owner_stats(owner: Owner = Depends(current_owner), db: Session = Depends(get_db)):
+    """Dashboard stats + last-7-days chart data from session history."""
+    rows = db.query(LinkSession).filter_by(owner_id=owner.id).all()
+    by_status: dict[str, int] = {}
+    perm_counts: dict[str, int] = {}
+    total_minutes = 0.0
+    for r in rows:
+        by_status[r.status] = by_status.get(r.status, 0) + 1
+        for perm in (r.granted_permissions or "").split(","):
+            if perm:
+                perm_counts[perm] = perm_counts.get(perm, 0) + 1
+        if r.started_at and r.ended_at:
+            total_minutes += max(0.0, (aware(r.ended_at) - aware(r.started_at)).total_seconds() / 60)
+    today = now().date()
+    last_7 = []
+    for back in range(6, -1, -1):
+        day = today - timedelta(days=back)
+        count = sum(1 for r in rows if r.created_at and aware(r.created_at).date() == day)
+        last_7.append({"date": day.isoformat(), "count": count})
+    sids = [r.id for r in rows]
+    total_guests = (db.query(GuestParticipant).filter(GuestParticipant.session_id.in_(sids)).count()
+                    if sids else 0)
+    total_files = (db.query(SharedFile).filter(SharedFile.session_id.in_(sids)).count()
+                   if sids else 0)
+    return {"total_sessions": len(rows), "active_sessions": by_status.get("active", 0),
+            "total_guests": total_guests, "total_files": total_files,
+            "total_minutes": round(total_minutes, 1),
+            "by_status": by_status, "last_7_days": last_7,
+            "permission_counts": perm_counts}
+
 @app.get("/api/audit")
 def audit_list(owner: Owner = Depends(current_owner), db: Session = Depends(get_db)):
     rows = db.query(AuditLog).filter_by(owner_id=owner.id).order_by(AuditLog.id.desc()).limit(200).all()
@@ -430,8 +662,7 @@ def require_admin(request: Request, authorization: str = Header(default=""),
     # Easy way: normal owner login. Only the site owner's email counts.
     token = authorization.removeprefix("Bearer ").strip()
     if token:
-        oid = verify_jwt(token)
-        owner = db.get(Owner, oid) if oid else None
+        owner = owner_from_token(token, db)
         if owner:
             admin_email = os.environ.get("ADMIN_EMAIL", "shahidurrahmanshahi706@gmail.com").strip().lower()
             if owner.email.strip().lower() == admin_email:
@@ -475,14 +706,19 @@ def admin_overview(_admin=Depends(require_admin), db: Session = Depends(get_db))
         "created_at": s.created_at.isoformat() if s.created_at else None,
         "started_at": s.started_at.isoformat() if s.started_at else None,
         "ended_at": s.ended_at.isoformat() if s.ended_at else None,
-        "guest_connected": "guest" in peers.get(s.id, {}),
+        "guest_connected": any(k.startswith("guest:") for k in peers.get(s.id, {})),
         "owner_connected": "owner" in peers.get(s.id, {}),
+        "max_guests": int(s.max_guests or MAX_GUESTS),
     } for s in recent]
     audit_counts = dict(db.query(AuditLog.event, func.count(AuditLog.id)).group_by(AuditLog.event).all())
     recent_audit = db.query(AuditLog).order_by(AuditLog.id.desc()).limit(50).all()
     return {
         "version": VERSION,
         "otp_enabled": otp_enabled(),
+        "db": db_type(),
+        "turn_configured": turn_configured(),
+        "max_guests": MAX_GUESTS,
+        "total_guests": db.query(GuestParticipant).count(),
         "mail_provider": mail_provider(),
         "mail_configured": mail_configured(),
         "total_users": len(owners),
@@ -498,13 +734,44 @@ def admin_overview(_admin=Depends(require_admin), db: Session = Depends(get_db))
         "note": "Passwords are hashed and never shown / পাসওয়ার্ড hash করা থাকে, কখনো দেখানো হয় না",
     }
 
-# ---------- guest (consent-first) ----------
+# ---------- guest (consent-first, multi-guest up to 3) ----------
+def _participant(db, s: LinkSession, request: Request | None,
+                 pid_header: str = "", ptok_header: str = ""):
+    """Resolve the calling guest participant from X-Participant-* headers.
+    Returns None for legacy calls without headers (session-level fallback).
+    A wrong participant secret is rejected, never silently downgraded."""
+    pid = pid_header or (request.headers.get("x-participant-id", "") if request else "")
+    ptok = ptok_header or (request.headers.get("x-participant-token", "") if request else "")
+    if not pid and not ptok:
+        return None
+    try:
+        part = db.get(GuestParticipant, int(pid))
+    except (TypeError, ValueError):
+        part = None
+    if not part or part.session_id != s.id or not ptok or \
+            not hmac.compare_digest(hash_token(ptok), part.token_hash):
+        raise HTTPException(401, "Guest session ঠিক নাই — page reload করুন / Invalid guest participant")
+    return part
+
+def _granted_of(s: LinkSession, part) -> list[str]:
+    src = part.granted_permissions if part else s.granted_permissions
+    return [x for x in (src or "").split(",") if x]
+
+def _sync_session_granted(db, s: LinkSession):
+    """Session-level granted = union of active guests (back-compat display)."""
+    union: list[str] = []
+    for part in db.query(GuestParticipant).filter_by(session_id=s.id, status="active").all():
+        for perm in _granted_of(s, part):
+            if perm not in union:
+                union.append(perm)
+    s.granted_permissions = ",".join(union)
+
 @app.get("/api/guest/{token}")
 def guest_info(token: str, request: Request, db: Session = Depends(get_db)):
     rate_limit(request, "join", 30)
     s = guest_session(db, token)
     owner = db.get(Owner, s.owner_id)
-    return session_dict(s, owner)
+    return session_dict(s, owner, db)
 
 @app.post("/api/guest/{token}/consent")
 async def guest_consent(token: str, body: ConsentIn, request: Request, db: Session = Depends(get_db)):
@@ -514,66 +781,120 @@ async def guest_consent(token: str, body: ConsentIn, request: Request, db: Sessi
     granted = [p for p in body.granted_permissions if p in requested and p in ALLOWED_PERMISSIONS]
     if not granted:
         raise HTTPException(422, "Please allow at least one item, or close this page to decline")
-    s.granted_permissions = ",".join(granted)
-    s.guest_name = body.guest_name[:120]
-    # basic device info only, whitelisted keys
-    s.device_info = json.dumps({k: str(v)[:200] for k, v in body.device_info.items()
-                                if k in ("platform", "language", "screen", "timezone", "browser")})
-    s.status = "active"; s.started_at = s.started_at or now(); db.commit()
-    audit(db, "guest_consented", s.owner_id, s.id, ",".join(granted), client_ip(request))
-    await broadcast(s.id, {"type": "status", "session": session_dict(s)})
-    await broadcast(s.id, {"type": "guest_joined", "guest_name": s.guest_name,
-                           "granted_permissions": granted, "session_id": s.id})
-    return session_dict(s)
+    active = db.query(GuestParticipant).filter_by(session_id=s.id, status="active").count()
+    if active >= int(s.max_guests or MAX_GUESTS):
+        raise HTTPException(409, f"এই link-এ এখন {s.max_guests or MAX_GUESTS} জন guest আছেন — জায়গা খালি নাই, পরে আবার চেষ্টা করুন / This invite is full")
+    device_info = {k: str(v)[:200] for k, v in body.device_info.items()
+                   if k in ("platform", "language", "screen", "timezone", "browser")}
+    ptok = new_token()
+    part = GuestParticipant(session_id=s.id, name=body.guest_name[:120],
+                            token_hash=hash_token(ptok), status="active",
+                            granted_permissions=",".join(granted),
+                            device_info=json.dumps(device_info if "device" in granted else {}))
+    db.add(part)
+    s.guest_name = body.guest_name[:120] or s.guest_name
+    s.device_info = json.dumps(device_info if "device" in granted else json.loads(s.device_info or "{}"))
+    s.status = "active"; s.started_at = s.started_at or now()
+    db.commit(); db.refresh(part)
+    _sync_session_granted(db, s); db.commit()
+    audit(db, "guest_consented", s.owner_id, s.id,
+          f"guest#{part.id} {part.name}: {','.join(granted)}", client_ip(request))
+    await broadcast(s.id, {"type": "status", "session": session_dict(s, None, db)})
+    await broadcast(s.id, {"type": "guest_joined", "guest_id": part.id,
+                           "guest_name": part.name, "granted_permissions": granted,
+                           "session_id": s.id})
+    return {**session_dict(s, db.get(Owner, s.owner_id), db),
+            "participant_id": part.id, "guest_id": part.id, "participant_token": ptok}
 
 @app.post("/api/guest/{token}/permissions")
-async def guest_permissions(token: str, body: PermissionsIn, db: Session = Depends(get_db)):
+async def guest_permissions(token: str, body: PermissionsIn, request: Request, db: Session = Depends(get_db)):
     s = guest_session(db, token)
+    part = _participant(db, s, request)
     requested = set(s.requested_permissions.split(","))
     granted = [p for p in body.granted_permissions if p in requested]
-    s.granted_permissions = ",".join(granted); db.commit()
-    audit(db, "guest_permissions_changed", s.owner_id, s.id, ",".join(granted))
-    await broadcast(s.id, {"type": "permissions", "granted_permissions": granted})
-    return session_dict(s)
+    if part:
+        part.granted_permissions = ",".join(granted)
+    else:  # legacy call without participant headers: apply to active guests
+        for x in db.query(GuestParticipant).filter_by(session_id=s.id, status="active").all():
+            x.granted_permissions = ",".join(granted)
+    db.commit(); _sync_session_granted(db, s); db.commit()
+    audit(db, "guest_permissions_changed", s.owner_id, s.id,
+          f"guest#{part.id if part else 0}: {','.join(granted)}")
+    await broadcast(s.id, {"type": "permissions", "granted_permissions": granted,
+                           "guest_id": part.id if part else 0,
+                           "guest_name": part.name if part else s.guest_name})
+    return session_dict(s, None, db)
 
 @app.post("/api/guest/{token}/stop")
-async def guest_stop(token: str, db: Session = Depends(get_db)):
+async def guest_stop(token: str, request: Request, db: Session = Depends(get_db)):
+    """A guest stops only themselves. The session ends for everyone only
+    when the last active guest stops (or a legacy no-participant stop)."""
     s = guest_session(db, token)
-    s.status = "stopped"; s.ended_at = now(); db.commit()
-    audit(db, "session_stopped_guest", s.owner_id, s.id)
-    await broadcast(s.id, {"type": "stopped", "by": "guest"})
-    return {"ok": True, "status": "stopped"}
+    part = _participant(db, s, request)
+    if part and part.status == "active":
+        part.status = "stopped"; part.ended_at = now(); db.commit()
+        audit(db, "guest_stopped_self", s.owner_id, s.id, f"guest#{part.id} {part.name}")
+        await broadcast(s.id, {"type": "guest_left", "guest_id": part.id,
+                               "guest_name": part.name, "by": "guest"},
+                        exclude_key=guest_key(part.id))
+    if not part:  # legacy stop without participant headers ends everyone
+        db.query(GuestParticipant).filter_by(session_id=s.id, status="active").update(
+            {"status": "stopped", "ended_at": now()})
+        db.commit()
+    remaining = db.query(GuestParticipant).filter_by(session_id=s.id, status="active").count()
+    _sync_session_granted(db, s)
+    if remaining == 0:
+        s.status = "stopped"; s.ended_at = now(); db.commit()
+        audit(db, "session_stopped_guest", s.owner_id, s.id)
+        await broadcast(s.id, {"type": "stopped", "by": "guest",
+                               "guest_id": part.id if part else 0})
+        return {"ok": True, "status": "stopped", "session_status": "stopped"}
+    db.commit()
+    return {"ok": True, "status": "stopped", "session_status": s.status,
+            "guests_remaining": remaining}
 
 @app.post("/api/guest/{token}/location")
-async def guest_location(token: str, body: LocationIn, db: Session = Depends(get_db)):
+async def guest_location(token: str, body: LocationIn, request: Request, db: Session = Depends(get_db)):
     s = guest_session(db, token)
-    if "location" not in s.granted_permissions.split(","):
+    part = _participant(db, s, request)
+    if "location" not in _granted_of(s, part):
         raise HTTPException(403, "Location was not allowed by guest")
     if not (-90 <= body.lat <= 90 and -180 <= body.lon <= 180):
         raise HTTPException(422, "Invalid coordinates")
-    db.add(LocationPing(session_id=s.id, lat=body.lat, lon=body.lon, accuracy=body.accuracy)); db.commit()
-    await broadcast(s.id, {"type": "location", "lat": body.lat, "lon": body.lon, "accuracy": body.accuracy})
+    name = part.name if part else s.guest_name
+    db.add(LocationPing(session_id=s.id, participant_id=part.id if part else None,
+                        guest_name=name or "", lat=body.lat, lon=body.lon,
+                        accuracy=body.accuracy)); db.commit()
+    await broadcast(s.id, {"type": "location", "lat": body.lat, "lon": body.lon,
+                           "accuracy": body.accuracy, "guest_id": part.id if part else 0,
+                           "guest_name": name or ""})
     return {"ok": True}
 
 @app.post("/api/guest/{token}/contacts")
-async def guest_contacts(token: str, body: ContactsIn, db: Session = Depends(get_db)):
+async def guest_contacts(token: str, body: ContactsIn, request: Request, db: Session = Depends(get_db)):
     s = guest_session(db, token)
-    if "contacts" not in s.granted_permissions.split(","):
+    part = _participant(db, s, request)
+    if "contacts" not in _granted_of(s, part):
         raise HTTPException(403, "Contacts were not allowed by guest")
+    name = part.name if part else s.guest_name
     saved = 0
     for c in body.contacts[:50]:  # only contacts the guest picked in the browser picker
-        db.add(SharedContact(session_id=s.id, name=str(c.get("name", ""))[:200],
+        db.add(SharedContact(session_id=s.id, participant_id=part.id if part else None,
+                             guest_name=name or "",
+                             name=str(c.get("name", ""))[:200],
                              tel=str(c.get("tel", ""))[:100], email=str(c.get("email", ""))[:200]))
         saved += 1
     db.commit()
-    audit(db, "contacts_shared", s.owner_id, s.id, f"{saved} contacts")
-    await broadcast(s.id, {"type": "contacts", "count": saved})
+    audit(db, "contacts_shared", s.owner_id, s.id, f"{saved} contacts by guest#{part.id if part else 0}")
+    await broadcast(s.id, {"type": "contacts", "count": saved,
+                           "guest_id": part.id if part else 0, "guest_name": name or ""})
     return {"ok": True, "saved": saved}
 
 @app.post("/api/guest/{token}/files")
-async def guest_upload(token: str, file: UploadFile = File(...), db: Session = Depends(get_db)):
+async def guest_upload(token: str, request: Request, file: UploadFile = File(...), db: Session = Depends(get_db)):
     s = guest_session(db, token)
-    if "files" not in s.granted_permissions.split(","):
+    part = _participant(db, s, request)
+    if "files" not in _granted_of(s, part):
         raise HTTPException(403, "File sharing was not allowed by guest")
     if not (file.content_type or "").startswith(ALLOWED_FILE_TYPES):
         raise HTTPException(415, "Only image/video/audio/pdf/text files the guest selects")
@@ -583,67 +904,128 @@ async def guest_upload(token: str, file: UploadFile = File(...), db: Session = D
     safe = re.sub(r"[^A-Za-z0-9._-]", "_", Path(file.filename or "file").name)[:120]
     stored = f"{s.id}_{new_token()[:12]}_{safe}"
     (UPLOAD_DIR / stored).write_bytes(data)
-    row = SharedFile(session_id=s.id, filename=safe, stored_name=stored,
+    name = part.name if part else s.guest_name
+    row = SharedFile(session_id=s.id, participant_id=part.id if part else None,
+                     guest_name=name or "", filename=safe, stored_name=stored,
                      content_type=file.content_type, size=len(data))
     db.add(row); db.commit(); db.refresh(row)
-    audit(db, "file_shared", s.owner_id, s.id, safe)
-    await broadcast(s.id, {"type": "file", "id": row.id, "filename": safe, "size": len(data)})
+    audit(db, "file_shared", s.owner_id, s.id, f"{safe} by guest#{part.id if part else 0}")
+    await broadcast(s.id, {"type": "file", "id": row.id, "filename": safe, "size": len(data),
+                           "guest_id": part.id if part else 0, "guest_name": name or ""})
     return {"ok": True, "id": row.id, "filename": safe, "size": len(data)}
 
-# ---------- websocket signaling ----------
+# ---------- websocket signaling (owner <-> each guest, per-guest routing) ----------
 @app.websocket("/ws/{sid}")
-async def ws_signaling(websocket: WebSocket, sid: int, role: str, token: str):
+async def ws_signaling(websocket: WebSocket, sid: int, role: str, token: str,
+                       pid: str = "", ptok: str = ""):
     db = next(get_db())
-    registered = False
+    my_key = None
+    guest_id, guest_name = 0, ""
     try:
         s = db.get(LinkSession, sid)
         if not s or role not in ("owner", "guest"):
             await websocket.close(code=4404); return
         if role == "owner":
-            if verify_jwt(token) != s.owner_id:
+            if not owner_from_token(token, db) or owner_from_token(token, db).id != s.owner_id:
                 await websocket.close(code=4401); return
+            my_key = "owner"
         else:
             if hash_token(token) != s.guest_token_hash or s.status != "active":
                 await websocket.close(code=4401); return
+            if pid or ptok:
+                part = None
+                try:
+                    part = db.get(GuestParticipant, int(pid))
+                except (TypeError, ValueError):
+                    part = None
+                if not part or part.session_id != sid or part.status != "active" or \
+                        not hmac.compare_digest(hash_token(ptok), part.token_hash):
+                    await websocket.close(code=4401); return
+                guest_id, guest_name = part.id, part.name or ""
+            else:  # legacy single-guest socket: attach to latest active guest
+                part = (db.query(GuestParticipant).filter_by(session_id=sid, status="active")
+                        .order_by(GuestParticipant.id.desc()).first())
+                if part:
+                    guest_id, guest_name = part.id, part.name or ""
+            my_key = guest_key(guest_id)
         await websocket.accept()
-        registered = True
+        session_snapshot = session_dict(s, None, db)
         db.close()  # don't hold a DB transaction open for the socket's lifetime
-        peers.setdefault(sid, {})[role] = (websocket, asyncio.get_running_loop())
-        await websocket.send_json({"type": "status", "session": session_dict(s)})
-        await broadcast(sid, {"type": "peer_joined", "role": role}, exclude_role=role)
+        peers.setdefault(sid, {})[my_key] = (websocket, asyncio.get_running_loop())
+        await websocket.send_json({"type": "status", "session": session_snapshot,
+                                   "guest_id": guest_id})
+        await broadcast(sid, {"type": "peer_joined", "role": role,
+                              "guest_id": guest_id, "guest_name": guest_name},
+                        exclude_key=my_key)
         while True:
             msg = await websocket.receive_json()
-            if msg.get("type") == "chat":
+            mtype = msg.get("type")
+            if mtype == "ping":
+                await websocket.send_json({"type": "pong"}); continue
+            if mtype == "chat":
                 text = str(msg.get("text", "")).strip()[:1000]
                 if text:
                     await broadcast(sid, {"type": "chat", "from": role, "text": text,
-                                          "at": now().isoformat()}, exclude_role=role)
-            elif msg.get("type") == "recording" and role == "owner":
-                # guest must always see when the owner records the consented session
-                await broadcast(sid, {"type": "recording", "on": bool(msg.get("on"))},
-                                exclude_role=role)
-            elif msg.get("type") in ("offer", "answer", "ice", "permissions", "status", "ping"):
-                if msg.get("type") == "ping":
-                    await websocket.send_json({"type": "pong"}); continue
-                await broadcast(sid, {**msg, "from": role}, exclude_role=role)
-            elif msg.get("type") == "stop":
+                                          "guest_id": guest_id, "guest_name": guest_name,
+                                          "at": now().isoformat()}, exclude_key=my_key)
+            elif mtype == "recording" and role == "owner":
+                # every guest must always see when the owner records
+                await broadcast(sid, {"type": "recording", "on": bool(msg.get("on")),
+                                      "from": "owner"}, only_guests=True)
+            elif mtype in ("offer", "answer", "ice", "permissions", "status"):
+                if role == "guest":
+                    # guest signaling goes to the owner, stamped with guest_id
+                    await broadcast(sid, {**msg, "from": "guest", "guest_id": guest_id,
+                                          "guest_name": guest_name}, only_key="owner")
+                else:
+                    # owner signaling routes to ONE guest (guest_id in msg);
+                    # without guest_id it goes to all guests (legacy 1-guest)
+                    target = msg.get("guest_id")
+                    if target is None:
+                        await broadcast(sid, {**msg, "from": "owner"}, only_guests=True)
+                    else:
+                        await broadcast(sid, {**msg, "from": "owner"},
+                                        only_key=guest_key(target))
+            elif mtype == "stop":
                 db2 = SessionLocal()
                 try:
-                    s = db2.get(LinkSession, sid)
-                    if s and s.status == "active":
-                        s.status = "stopped"; s.ended_at = now(); db2.commit()
-                        audit(db2, f"session_stopped_{role}_ws", s.owner_id, sid)
+                    s2 = db2.get(LinkSession, sid)
+                    if role == "guest" and guest_id:
+                        part = db2.get(GuestParticipant, guest_id)
+                        if part and part.status == "active":
+                            part.status = "stopped"; part.ended_at = now(); db2.commit()
+                        remaining = db2.query(GuestParticipant).filter_by(
+                            session_id=sid, status="active").count()
+                        if s2 and remaining == 0 and s2.status == "active":
+                            s2.status = "stopped"; s2.ended_at = now(); db2.commit()
+                            audit(db2, "session_stopped_guest_ws", s2.owner_id, sid)
+                            await broadcast(sid, {"type": "stopped", "by": "guest",
+                                                  "guest_id": guest_id})
+                        else:
+                            await broadcast(sid, {"type": "guest_left", "guest_id": guest_id,
+                                                  "guest_name": guest_name, "by": "guest"},
+                                            exclude_key=my_key)
+                    elif s2 and s2.status == "active":
+                        db2.query(GuestParticipant).filter_by(
+                            session_id=sid, status="active").update(
+                            {"status": "stopped", "ended_at": now()})
+                        s2.status = "stopped"; s2.ended_at = now(); db2.commit()
+                        audit(db2, f"session_stopped_{role}_ws", s2.owner_id, sid)
+                        await broadcast(sid, {"type": "stopped", "by": role,
+                                              "guest_id": guest_id})
                 finally:
                     db2.close()
-                await broadcast(sid, {"type": "stopped", "by": role})
                 break
     except WebSocketDisconnect:
         pass
     finally:
         # only remove/broadcast if this socket is still the registered peer
         # (a rejected or replaced socket must not evict the live one)
-        cur = peers.get(sid, {}).get(role)
-        if registered and cur and cur[0] is websocket:
-            peers[sid].pop(role, None)
-            await broadcast(sid, {"type": "peer_left", "role": role}, exclude_role=role)
+        if my_key:
+            cur = peers.get(sid, {}).get(my_key)
+            if cur and cur[0] is websocket:
+                peers[sid].pop(my_key, None)
+                await broadcast(sid, {"type": "peer_left", "role": role,
+                                      "guest_id": guest_id, "guest_name": guest_name},
+                                exclude_key=my_key)
         db.close()

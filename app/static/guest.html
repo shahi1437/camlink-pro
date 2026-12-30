@@ -1,51 +1,49 @@
 <!doctype html><html lang="bn"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#fff7ed">
+<meta name="theme-color" content="#0b1026">
+<meta property="og:title" content="__OG_TITLE__">
+<meta property="og:description" content="__OG_DESC__">
+<meta property="og:image" content="__OG_IMAGE__">
+<meta property="og:url" content="__OG_URL__">
+<meta property="og:type" content="website">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="__OG_TITLE__">
+<meta name="twitter:description" content="__OG_DESC__">
+<meta name="twitter:image" content="__OG_IMAGE__">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/static/icon.svg">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="CamLink">
+<link rel="stylesheet" href="/static/app.css">
+<script>try{document.documentElement.dataset.theme=localStorage.getItem("camlink_theme")||"dark"}catch(e){document.documentElement.dataset.theme="dark"}</script>
 <title>CamLink Pro — আপনার অনুমতি / Your permission</title>
-<style>
-*{box-sizing:border-box}body{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;margin:0;min-height:100vh;color:#1c1917;
-background:radial-gradient(700px 400px at 10% -10%,#fdba7466,transparent),radial-gradient(700px 400px at 110% 0%,#fda4af55,transparent),linear-gradient(170deg,#fff7ed,#ffedd5)}
-main{max-width:640px;margin:auto;padding:20px 16px 48px}
-header{display:flex;align-items:center;gap:12px}h1{font-size:30px;margin:8px 0}
-.logo{font-size:32px;background:linear-gradient(135deg,#f97316,#dc2626);border-radius:16px;padding:8px 12px;box-shadow:0 8px 24px #f9731655}
-.spacer{flex:1}.lang button{width:auto;padding:8px 14px;border-radius:999px;font-size:15px}
-.card{background:#ffffffd9;border:2px solid #fdba74;border-radius:22px;padding:20px;margin:14px 0;box-shadow:0 14px 34px #9a341222;backdrop-filter:blur(8px)}
-button{background:linear-gradient(135deg,#16a34a,#15803d);color:#fff;border:0;padding:16px 22px;border-radius:16px;font-size:18px;font-weight:700;width:100%;cursor:pointer;margin:8px 0;transition:transform .1s}
-button:active{transform:scale(.98)}button.red{background:linear-gradient(135deg,#dc2626,#991b1b);font-size:20px}
-button.grey{background:#57534e}button.ghost{background:#fff;color:#1c1917;border:2px solid #fdba74}
-button:disabled{opacity:.45}
-video{width:100%;background:#000;border-radius:16px;aspect-ratio:4/3;object-fit:cover}
-.live{background:linear-gradient(135deg,#dc2626,#991b1b);color:#fff;font-weight:800;padding:12px;border-radius:14px;text-align:center;animation:pulse 1.4s infinite}
-.rec{background:#450a0a;color:#fecaca;font-weight:800;padding:10px;border-radius:14px;text-align:center;margin-top:8px}
-@keyframes pulse{50%{opacity:.75}}
-label{display:block;font-size:18px;margin:14px 0}input[type=checkbox]{transform:scale(1.4);accent-color:#16a34a;margin-right:10px}
-input[type=text]{width:100%;padding:13px;box-sizing:border-box;border-radius:12px;border:1px solid #a8a29e;font-size:16px}
-small{color:#57534e}.row{display:flex;gap:8px}.row>*{flex:1}
-#chatBox{max-height:220px;overflow:auto;display:flex;flex-direction:column;gap:6px;margin:10px 0}
-.msg{padding:9px 13px;border-radius:16px;max-width:82%;word-break:break-word}
-.msg.me{align-self:flex-end;background:#16a34a;color:#fff}.msg.them{align-self:flex-start;background:#e7e5e4}
-</style></head><body><main>
+</head><body><main class="narrow">
 <header><div class="logo">📹</div><h1>CamLink Pro</h1><div class="spacer"></div>
+<button class="ghost theme-btn" id="themeBtn" onclick="toggleTheme()" aria-label="Theme">☀️</button>
 <div class="lang"><button class="ghost" onclick="setLang('bn')">বাংলা</button>
 <button class="ghost" onclick="setLang('en')">English</button></div></header>
 
 <div class="card" id="consentCard"><h2 data-i18n="readFirst"></h2>
-<p id="who"></p><p data-i18n="consentText"></p>
-<input type="text" id="guestName" data-i18n-ph="namePh"><div id="permList"></div>
+<div class="owner-row"><div class="avatar" id="ownerAvatar">?</div><p id="who"></p></div>
+<p data-i18n="consentText"></p>
+<input type="text" id="guestName" autocomplete="name" data-i18n-ph="namePh"><div id="permList"></div>
 <button id="allowBtn" onclick="allow()" data-i18n="allow" disabled></button>
-<button class="grey" onclick="decline()" data-i18n="decline"></button><p id="msg"></p></div>
+<button class="grey full-btn" onclick="decline()" data-i18n="decline"></button><p id="msg"></p></div>
 
 <div class="card" id="liveCard" hidden>
-<div class="live" data-i18n="liveBanner"></div>
-<div class="rec" id="recBadge" hidden data-i18n="recBanner"></div>
+<div class="live-banner" data-i18n="liveBanner"></div>
+<div class="rec-banner" id="recBadge" hidden data-i18n="recBanner"></div>
 <video id="preview" autoplay muted playsinline></video>
 <div class="row"><button class="ghost" id="switchBtn" onclick="switchCamera()" data-i18n="switchCam"></button>
 <button class="ghost" id="torchBtn" onclick="toggleTorch()" data-i18n="torch"></button></div>
 <div id="toggles"></div><div id="extra"></div>
 <h3 data-i18n="chatTitle"></h3><div id="chatBox"></div>
 <div class="row"><input type="text" id="chatInput" data-i18n-ph="chatPh" onkeydown="if(event.key==='Enter')sendChat()">
-<button class="grey" style="width:auto" onclick="sendChat()" data-i18n="send"></button></div>
-<button class="red" onclick="stopAll()" data-i18n="stopAll"></button><p id="liveMsg"></p></div>
+<button class="grey" onclick="sendChat()" data-i18n="send"></button></div>
+<button class="red big-btn" onclick="stopAll()" data-i18n="stopAll"></button><p id="liveMsg"></p></div>
 </main><script>
 const I18N={
 bn:{readFirst:"⚠️ আগে পড়ুন — আপনার অনুমতি ছাড়া কিছুই চালু হবে না",
@@ -66,7 +64,7 @@ sent:"✅ পাঠানো হয়েছে",notSent:"❌ পাঠানো
 contactsCancel:"Contact বেছে নেওয়া বাতিল হয়েছে",endedByOwner:"অপর পক্ষ session বন্ধ করেছেন। সব share বন্ধ।",
 endedByMe:"✅ আপনি সব বন্ধ করেছেন।",declined:"ঠিক আছে, কিছুই share হয়নি।",closePage:"এই page বন্ধ করে দিন।",
 allOff:"Camera/mic/location সব বন্ধ। Page বন্ধ করে দিন।",noTorch:"এই camera-তে torch/flash নেই বা browser support করে না।",
-camFail:"Camera বদলানো যায়নি।",
+camFail:"Camera বদলানো যায়নি।",guestsNow:"এখন guest আছেন",
 labels:{camera:"📷 আমার Camera (live video)",microphone:"🎤 আমার Microphone (live শব্দ)",location:"📍 আমার Location",
 screen:"🖥 আমার Screen (আপনি বেছে দিলে)",files:"🖼 Gallery/Files (আপনি যেগুলো বেছে দেবেন শুধু সেগুলো)",
 contacts:"👤 Contacts (আপনি যেগুলো বেছে দেবেন শুধু সেগুলো)",device:"📱 Basic device info (browser, ভাষা, screen size)"}},
@@ -88,7 +86,7 @@ sent:"✅ Sent",notSent:"❌ Could not send",contactsSent:"contacts sent",
 contactsCancel:"Contact picking was cancelled",endedByOwner:"The other side stopped the session. All sharing is off.",
 endedByMe:"✅ You stopped everything.",declined:"OK, nothing was shared.",closePage:"Please close this page.",
 allOff:"Camera/mic/location are all off. Please close this page.",noTorch:"This camera has no torch/flash, or the browser does not support it.",
-camFail:"Could not switch camera.",
+camFail:"Could not switch camera.",guestsNow:"Guests in session now",
 labels:{camera:"📷 My Camera (live video)",microphone:"🎤 My Microphone (live sound)",location:"📍 My Location",
 screen:"🖥 My Screen (only if you pick it)",files:"🖼 Gallery/Files (only what you pick)",
 contacts:"👤 Contacts (only what you pick)",device:"📱 Basic device info (browser, language, screen size)"}}};
@@ -98,19 +96,37 @@ const token=decodeURIComponent(location.pathname.split("/join/")[1].split("/")[0
 let stream=null,screenStream=null,pc=null,ws=null,sid=null,granted=new Set(),requested=[],reconnectMs=1000,watchId=null;
 let wsGen=0,sessionEnded=false;
 let facing="user",torchOn=false,sessionInfo=null;
+let participantId="",participantToken="",guestId=null;
+try{const saved=JSON.parse(sessionStorage.getItem("camlink_participant_"+token)||"null");
+if(saved){participantId=saved.pid||"";participantToken=saved.ptok||"";guestId=saved.gid??null}}catch(_){}
+function saveParticipant(){try{sessionStorage.setItem("camlink_participant_"+token,
+JSON.stringify({pid:participantId,ptok:participantToken,gid:guestId}))}catch(_){}}
+function guestHeaders(json=true){const h={};
+if(json)h["Content-Type"]="application/json";
+if(participantId)h["X-Participant-Id"]=participantId;
+if(participantToken)h["X-Participant-Token"]=participantToken;
+return h}
+function toggleTheme(){const next=document.documentElement.dataset.theme==="light"?"dark":"light";
+document.documentElement.dataset.theme=next;localStorage.setItem("camlink_theme",next);
+themeBtn.textContent=next==="light"?"🌙":"☀️"}
+themeBtn.textContent=document.documentElement.dataset.theme==="light"?"🌙":"☀️";
+function initials(name){const s=(name||"").trim();
+if(!s)return "?";return s.split(/\s+/).slice(0,2).map(w=>w[0]).join("").toUpperCase()}
 function setLang(l){lang=l;localStorage.setItem("camlink_lang",l);document.documentElement.lang=l;
 document.querySelectorAll("[data-i18n]").forEach(e=>e.textContent=t(e.dataset.i18n));
 document.querySelectorAll("[data-i18n-ph]").forEach(e=>e.placeholder=t(e.dataset.i18nPh));
 renderWho();renderPerms();if(!liveCard.hidden){buildToggles();buildExtra()}}
 const esc=x=>String(x??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 function renderWho(){if(!sessionInfo){who.textContent=t("loading");return}
-who.innerHTML=`<b>${esc(sessionInfo.owner_name)}</b> ${t("invitedBy")}: “${esc(sessionInfo.title)}”<br><small>${t("expiry")}: ${esc(sessionInfo.expires_at)}</small>`}
+ownerAvatar.textContent=initials(sessionInfo.owner_name);
+const gc=sessionInfo.guest_count,mx=sessionInfo.max_guests;
+who.innerHTML=`<b>${esc(sessionInfo.owner_name)}</b> ${t("invitedBy")}: “${esc(sessionInfo.title)}”<br><small>${t("expiry")}: ${esc(sessionInfo.expires_at)}${gc!=null&&mx!=null?` • 👥 ${t("guestsNow")}: ${esc(gc)}/${esc(mx)}`:""}</small>`}
 function renderPerms(){const checked=new Set([...document.querySelectorAll("#permList input:checked")].map(x=>x.value));
 const first=!document.querySelector("#permList input");
-permList.innerHTML=requested.map(p=>`<label><input type="checkbox" value="${p}" ${(first||checked.has(p))?"checked":""}> ${t("labels")[p]||p}</label>`).join("")}
+permList.innerHTML=requested.map(p=>`<label class="perm-item"><input type="checkbox" value="${p}" ${(first||checked.has(p))?"checked":""}> ${t("labels")[p]||p}</label>`).join("")}
 fetch("/api/guest/"+token).then(r=>{if(!r.ok)throw 0;return r.json()}).then(d=>{sid=d.id;sessionInfo=d;requested=d.requested_permissions;
 renderWho();renderPerms();allowBtn.disabled=false}).catch(()=>msg.textContent=t("badLink"));
-function decline(){document.body.innerHTML=`<main><h2>${t("declined")}</h2><p>${t("closePage")}</p></main>`}
+function decline(){document.body.innerHTML=`<main class="narrow"><div class="card center"><div class="big-emoji">🛡️</div><h2>${t("declined")}</h2><p>${t("closePage")}</p></div></main>`}
 async function allow(){if(allowBtn.disabled)return;allowBtn.disabled=true;
  granted=new Set([...document.querySelectorAll("#permList input:checked")].map(x=>x.value));
  if(!granted.size){msg.textContent=t("pickOne");allowBtn.disabled=false;return}
@@ -118,18 +134,21 @@ async function allow(){if(allowBtn.disabled)return;allowBtn.disabled=true;
   timezone:Intl.DateTimeFormat().resolvedOptions().timeZone,browser:navigator.userAgent.slice(0,120)};
  const r=await fetch(`/api/guest/${token}/consent`,{method:"POST",headers:{"Content-Type":"application/json"},
   body:JSON.stringify({guest_name:guestName.value,granted_permissions:[...granted],device_info:granted.has("device")?device_info:{}})});
- if(!r.ok){msg.textContent=t("problem");allowBtn.disabled=false;return}
+ const d=await r.json().catch(()=>({}));
+ if(!r.ok){msg.textContent=(typeof d.detail==="string"&&d.detail)?d.detail:t("problem");allowBtn.disabled=false;return}
+ participantId=d.participant_id||"";participantToken=d.participant_token||"";guestId=d.guest_id??null;
+ saveParticipant();
  consentCard.hidden=true;liveCard.hidden=false;buildToggles();buildExtra();
  switchBtn.hidden=!granted.has("camera");torchBtn.hidden=!granted.has("camera");
  await startMedia();connectWs();if(granted.has("location"))startLocation();
 }
 function buildToggles(){toggles.innerHTML=`<h3>${t("togglesTitle")}</h3>`+
- [...granted].map(p=>`<label><input type="checkbox" data-perm="${p}" checked onchange="togglePerm(this)"> ${t("labels")[p]||p}</label>`).join("")}
+ [...granted].map(p=>`<label class="perm-item"><input type="checkbox" data-perm="${p}" checked onchange="togglePerm(this)"> ${t("labels")[p]||p}</label>`).join("")}
 function buildExtra(){let h="";
  if(granted.has("files"))h+=`<p>${t("pickFiles")}<br><input type="file" accept="image/*,video/*,audio/*,.pdf,.txt" multiple onchange="uploadFiles(this)"></p>`;
- if(granted.has("contacts")&&navigator.contacts?.select)h+=`<button class="grey" onclick="pickContacts()">${t("pickContacts")}</button>`;
+ if(granted.has("contacts")&&navigator.contacts?.select)h+=`<button class="grey full-btn" onclick="pickContacts()">${t("pickContacts")}</button>`;
  else if(granted.has("contacts"))h+=`<p><small>${t("noContacts")}</small></p>`;
- if(granted.has("screen"))h+=`<button class="grey" onclick="shareScreen()">${t("shareScreen")}</button>`;
+ if(granted.has("screen"))h+=`<button class="grey full-btn" onclick="shareScreen()">${t("shareScreen")}</button>`;
  extra.innerHTML=h}
 async function startMedia(){const want={video:granted.has("camera")?{facingMode:facing}:false,audio:granted.has("microphone")};
  if(!want.video&&!want.audio)return;
@@ -150,8 +169,9 @@ const caps=track?.getCapabilities?track.getCapabilities():{};
 if(!track||!caps.torch){liveMsg.textContent=t("noTorch");return}
 try{torchOn=!torchOn;await track.applyConstraints({advanced:[{torch:torchOn}]})}
 catch(e){torchOn=false;liveMsg.textContent=t("noTorch")}}
-function addChat(text,me){const div=document.createElement("div");div.className="msg "+(me?"me":"them");
-div.textContent=text;chatBox.appendChild(div);chatBox.scrollTop=chatBox.scrollHeight}
+function addChat(text,me,sender){const div=document.createElement("div");div.className="msg "+(me?"me":"them");
+if(sender&&!me){const b=document.createElement("span");b.className="sender";b.textContent=sender;div.appendChild(b)}
+div.appendChild(document.createTextNode(text));chatBox.appendChild(div);chatBox.scrollTop=chatBox.scrollHeight}
 function sendChat(){const text=chatInput.value.trim();if(!text||!ws||ws.readyState!==1)return;
 ws.send(JSON.stringify({type:"chat",text}));addChat(text,true);chatInput.value=""}
 let pendingIce=[];
@@ -161,14 +181,15 @@ async function connectWs(){const gen=++wsGen;pendingIce=[];try{ws?.close()}catch
  screenStream?.getTracks().forEach(tr=>pc.addTrack(tr,screenStream));
  pc.onicecandidate=e=>{if(e.candidate)ws?.send(JSON.stringify({type:"ice",candidate:e.candidate}))};
  const proto=location.protocol==="https:"?"wss":"ws";
- ws=new WebSocket(`${proto}://${location.host}/ws/${sid}?role=guest&token=${encodeURIComponent(token)}`);
+ const pidQ=participantId?`&pid=${encodeURIComponent(participantId)}&ptok=${encodeURIComponent(participantToken)}`:"";
+ ws=new WebSocket(`${proto}://${location.host}/ws/${sid}?role=guest&token=${encodeURIComponent(token)}${pidQ}`);
  ws.onopen=async()=>{reconnectMs=1000;liveMsg.textContent=t("connected");
   const offer=await pc.createOffer();await pc.setLocalDescription(offer);ws.send(JSON.stringify({type:"offer",sdp:offer}))};
  ws.onmessage=async e=>{const m=JSON.parse(e.data);
   if(m.type==="peer_joined"&&m.role==="owner"){const offer=await pc.createOffer();await pc.setLocalDescription(offer);ws.send(JSON.stringify({type:"offer",sdp:offer}))}
   if(m.type==="answer"){await pc.setRemoteDescription(m.sdp);for(const c of pendingIce)try{await pc.addIceCandidate(c)}catch(_){}pendingIce=[]}
   if(m.type==="ice"&&m.candidate){if(pc.remoteDescription)try{await pc.addIceCandidate(m.candidate)}catch(_){}else pendingIce.push(m.candidate)}
-  if(m.type==="chat")addChat(m.text,false);
+  if(m.type==="chat")addChat(m.text,false,m.guest_name||(m.from==="owner"?(sessionInfo?.owner_name||""):""));
   if(m.type==="recording")recBadge.hidden=!m.on;
   if(m.type==="stopped")ended(t("endedByOwner"))};
  ws.onclose=e=>{if(gen!==wsGen||sessionEnded)return;if(e.code===4401||e.code===4404){ended(t("endedByOwner"));return}if(!liveCard.hidden){liveMsg.textContent=t("connLost");setTimeout(()=>{if(gen===wsGen&&!sessionEnded)connectWs()},reconnectMs);reconnectMs=Math.min(reconnectMs*2,15000)}}}
@@ -177,11 +198,11 @@ async function togglePerm(el){const p=el.dataset.perm;el.checked?granted.add(p):
  if(p==="microphone")stream?.getAudioTracks().forEach(tr=>tr.enabled=el.checked);
  if(p==="location"){el.checked?startLocation():stopLocation()}
  if(p==="screen"&&!el.checked){screenStream?.getTracks().forEach(tr=>tr.stop());screenStream=null}
- await fetch(`/api/guest/${token}/permissions`,{method:"POST",headers:{"Content-Type":"application/json"},
+ await fetch(`/api/guest/${token}/permissions`,{method:"POST",headers:guestHeaders(),
   body:JSON.stringify({granted_permissions:[...granted]})})}
 function startLocation(){if(!navigator.geolocation||watchId!==null)return;
  watchId=navigator.geolocation.watchPosition(pos=>{
-  fetch(`/api/guest/${token}/location`,{method:"POST",headers:{"Content-Type":"application/json"},
+  fetch(`/api/guest/${token}/location`,{method:"POST",headers:guestHeaders(),
    body:JSON.stringify({lat:pos.coords.latitude,lon:pos.coords.longitude,accuracy:pos.coords.accuracy})});
  },()=>liveMsg.textContent=t("noLocation"),{enableHighAccuracy:true})}
 function stopLocation(){if(watchId!==null)navigator.geolocation.clearWatch(watchId);watchId=null}
@@ -190,15 +211,16 @@ async function shareScreen(){try{screenStream=await navigator.mediaDevices.getDi
  const offer=await pc.createOffer();await pc.setLocalDescription(offer);ws.send(JSON.stringify({type:"offer",sdp:offer}))}
  catch(e){liveMsg.textContent=t("noScreen")}}
 async function uploadFiles(input){for(const f of input.files){const fd=new FormData();fd.append("file",f);
- const r=await fetch(`/api/guest/${token}/files`,{method:"POST",body:fd});
+ const r=await fetch(`/api/guest/${token}/files`,{method:"POST",headers:guestHeaders(false),body:fd});
  liveMsg.textContent=r.ok?`✅ ${f.name} ${t("sent")}`:`❌ ${f.name} ${t("notSent")}`}}
 async function pickContacts(){try{const picked=await navigator.contacts.select(["name","tel","email"],{multiple:true});
  const contacts=picked.map(c=>({name:(c.name||[])[0]||"",tel:(c.tel||[])[0]||"",email:(c.email||[])[0]||""}));
- await fetch(`/api/guest/${token}/contacts`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({contacts})});
+ await fetch(`/api/guest/${token}/contacts`,{method:"POST",headers:guestHeaders(),body:JSON.stringify({contacts})});
  liveMsg.textContent=`✅ ${contacts.length} ${t("contactsSent")}`}catch(e){liveMsg.textContent=t("contactsCancel")}}
 function ended(text){sessionEnded=true;stream?.getTracks().forEach(tr=>tr.stop());screenStream?.getTracks().forEach(tr=>tr.stop());stopLocation();
- document.body.innerHTML=`<main><h2>${text}</h2><p>${t("allOff")}</p></main>`}
-async function stopAll(){await fetch(`/api/guest/${token}/stop`,{method:"POST"});
+ document.body.innerHTML=`<main class="narrow"><div class="card center"><div class="big-emoji">🛑</div><h2>${text}</h2><p>${t("allOff")}</p></div></main>`}
+async function stopAll(){await fetch(`/api/guest/${token}/stop`,{method:"POST",headers:guestHeaders()});
  try{ws?.send(JSON.stringify({type:"stop"}))}catch(_){} ended(t("endedByMe"))}
+if("serviceWorker" in navigator)navigator.serviceWorker.register("/sw.js").catch(()=>{});
 setLang(lang);
 </script></body></html>

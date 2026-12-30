@@ -20,6 +20,12 @@
   "tests/test_app.py::test_v140_otp_verification_flow",
   "tests/test_app.py::test_v141_admin_mail_diagnostic_no_secrets",
   "tests/test_app.py::test_v141_https_mail_providers",
+  "tests/test_app.py::test_v150_simple_default_no_otp",
+  "tests/test_app.py::test_v200_multi_guest_up_to_3",
+  "tests/test_app.py::test_v200_multi_guest_websocket_routing",
+  "tests/test_app.py::test_v200_password_reset_flow",
+  "tests/test_app.py::test_v200_stats_config_health_og_pwa",
+  "tests/test_app.py::test_v200_turn_env_and_redesign_markers",
   "tests/test_app.py::test_websocket_chat_and_recording_indicator_and_guest_joined",
   "tests/test_app.py::test_websocket_rejects_bad_token",
   "tests/test_app.py::test_websocket_signaling_and_stop"

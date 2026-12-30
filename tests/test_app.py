@@ -146,7 +146,7 @@ def test_v11_pages_have_new_features():
     guest = client.get("/join/abc").text
     for marker in ["switchCamera", "toggleTorch", "recording", "setLang", "chat"]:
         assert marker in guest, marker
-    assert client.get("/health").json()["version"] == "1.5.0"
+    assert client.get("/health").json()["version"] == "2.0.0"
     assert client.get("/health").json()["otp_enabled"] is False
 
 def test_default_expiry_is_10_minutes():
@@ -564,7 +564,7 @@ def test_v141_admin_mail_diagnostic_no_secrets(monkeypatch):
     assert r.status_code == 200, r.text
     d = r.json()
     assert d["mail_provider"] == "resend" and d["mail_configured"] is True
-    assert d["version"] == "1.5.0" and d["otp_enabled"] is False
+    assert d["version"] == "2.0.0" and d["otp_enabled"] is False
     assert "re_do-not-leak" not in r.text
 
 
@@ -614,3 +614,214 @@ def test_v150_simple_default_no_otp():
         for k, v in saved.items():
             if v is not None:
                 os.environ[k] = v
+
+
+def test_v200_password_reset_flow():
+    from app.ratelimit import _hits; _hits.clear()
+    email = "reset200@gmail.com"
+    r = client.post("/api/auth/register", json={"email": email, "password": "oldpassword1"})
+    assert r.status_code == 200, r.text
+    old_token = r.json()["token"]
+    # generic reply for unknown email too (no account probing), no token leaked
+    r = client.post("/api/auth/forgot-password", json={"email": "nobody200@gmail.com"})
+    assert r.status_code == 200 and "test_reset_token" not in r.json()
+    # fake email blocked on forgot too
+    assert client.post("/api/auth/forgot-password",
+                       json={"email": "x@mailinator.com"}).status_code == 422
+    # real account: test-mode token, stored hashed only
+    r = client.post("/api/auth/forgot-password", json={"email": email})
+    assert r.status_code == 200, r.text
+    token = r.json()["test_reset_token"]
+    from app.main import SessionLocal
+    from app.models import Owner
+    db = SessionLocal(); row = db.query(Owner).filter_by(email=email).first()
+    assert row.reset_token_hash and token not in row.reset_token_hash
+    db.close()
+    # wrong token -> 410; short password -> 422
+    assert client.post("/api/auth/reset-password",
+                       json={"token": "wrong-token", "password": "newpassword1"}).status_code == 410
+    assert client.post("/api/auth/reset-password",
+                       json={"token": token, "password": "short"}).status_code == 422
+    # reset works, single-use, old login token + old password die
+    r = client.post("/api/auth/reset-password", json={"token": token, "password": "newpassword1"})
+    assert r.status_code == 200, r.text
+    assert client.post("/api/auth/reset-password",
+                       json={"token": token, "password": "anotherpass1"}).status_code == 410
+    assert client.get("/api/me", headers={"Authorization": "Bearer " + old_token}).status_code == 401
+    assert client.post("/api/auth/login", json={"email": email, "password": "oldpassword1"}).status_code == 401
+    r = client.post("/api/auth/login", json={"email": email, "password": "newpassword1"})
+    assert r.status_code == 200 and r.json()["token"]
+    assert client.get("/api/me", headers={"Authorization": "Bearer " + r.json()["token"]}).status_code == 200
+    # expired reset link -> 410
+    from datetime import timedelta
+    from app.models import now as _now
+    r = client.post("/api/auth/forgot-password", json={"email": email})
+    token2 = r.json().get("test_reset_token")
+    if token2:  # cooldown may return generic without token; then skip expiry part
+        db = SessionLocal(); row = db.query(Owner).filter_by(email=email).first()
+        row.reset_expires_at = _now() - timedelta(minutes=1); db.commit(); db.close()
+        assert client.post("/api/auth/reset-password",
+                           json={"token": token2, "password": "whatever123"}).status_code == 410
+    # reset page + forgot UI present
+    assert client.get("/reset-password").status_code == 200
+    owner = client.get("/").text
+    assert "forgot" in owner.lower()
+
+
+def test_v200_multi_guest_up_to_3():
+    h = owner_headers("multi200@gmail.com")
+    s = make_session(h); token = s["guest_token"]
+    assert s["max_guests"] == 3
+    parts = []
+    for name in ["Rahim", "Karim", "Jamal"]:
+        r = client.post(f"/api/guest/{token}/consent",
+                        json={"guest_name": name, "granted_permissions": ["camera", "location"]})
+        assert r.status_code == 200, r.text
+        d = r.json()
+        assert d["participant_id"] and d["participant_token"] and d["guest_count"] == len(parts) + 1
+        parts.append(d)
+    # 4th guest: invite full
+    r = client.post(f"/api/guest/{token}/consent",
+                    json={"guest_name": "Extra", "granted_permissions": ["camera"]})
+    assert r.status_code == 409
+    # max_guests=1 session rejects 2nd guest
+    r = client.post("/api/sessions", headers=h,
+                    json={"permissions": ["camera"], "max_guests": 1, "expiry_minutes": 60})
+    s1 = r.json()
+    assert client.post(f"/api/guest/{s1['guest_token']}/consent",
+                       json={"granted_permissions": ["camera"]}).status_code == 200
+    assert client.post(f"/api/guest/{s1['guest_token']}/consent",
+                       json={"granted_permissions": ["camera"]}).status_code == 409
+    assert client.post("/api/sessions", headers=h,
+                       json={"permissions": ["camera"], "max_guests": 4}).status_code == 422
+    # per-guest permissions: guest2 turns location off, guest1 keeps it
+    p1, p2 = parts[0], parts[1]
+    hdr2 = {"X-Participant-Id": str(p2["participant_id"]),
+            "X-Participant-Token": p2["participant_token"]}
+    assert client.post(f"/api/guest/{token}/permissions", headers=hdr2,
+                       json={"granted_permissions": ["camera"]}).status_code == 200
+    assert client.post(f"/api/guest/{token}/location", headers=hdr2,
+                       json={"lat": 23.8, "lon": 90.4}).status_code == 403
+    hdr1 = {"X-Participant-Id": str(p1["participant_id"]),
+            "X-Participant-Token": p1["participant_token"]}
+    assert client.post(f"/api/guest/{token}/location", headers=hdr1,
+                       json={"lat": 23.8, "lon": 90.4}).status_code == 200
+    # wrong participant secret rejected
+    bad = {"X-Participant-Id": str(p1["participant_id"]), "X-Participant-Token": "wrong"}
+    assert client.post(f"/api/guest/{token}/location", headers=bad,
+                       json={"lat": 23.8, "lon": 90.4}).status_code == 401
+    # one guest stops: session continues for the other two
+    r = client.post(f"/api/guest/{token}/stop", headers=hdr1)
+    assert r.status_code == 200 and r.json()["session_status"] == "active"
+    assert r.json()["guests_remaining"] == 2
+    info = client.get(f"/api/guest/{token}").json()
+    assert info["status"] == "active" and info["guest_count"] == 2
+    assert [g["name"] for g in info["guests"]] == ["Rahim", "Karim", "Jamal"]
+
+
+def test_v200_multi_guest_websocket_routing():
+    h = owner_headers("multiws200@gmail.com")
+    s = make_session(h); token = s["guest_token"]
+    jwt = h["Authorization"].split()[1]
+    pids = []
+    for name in ["A", "B"]:
+        d = client.post(f"/api/guest/{token}/consent",
+                        json={"guest_name": name, "granted_permissions": ["camera"]}).json()
+        pids.append(d)
+    with client.websocket_connect(f"/ws/{s['id']}?role=owner&token={jwt}") as owner_ws:
+        assert owner_ws.receive_json()["type"] == "status"
+        urls = [f"/ws/{s['id']}?role=guest&token={token}&pid={p['participant_id']}&ptok={p['participant_token']}"
+                for p in pids]
+        with client.websocket_connect(urls[0]) as g1, client.websocket_connect(urls[1]) as g2:
+            assert g1.receive_json()["type"] == "status"
+            m = owner_ws.receive_json()
+            assert m["type"] == "peer_joined" and m["guest_id"] == pids[0]["participant_id"]
+            assert g2.receive_json()["type"] == "status"
+            # owner sees g2 join; g1 also gets peer_joined broadcast
+            seen = [owner_ws.receive_json(), g1.receive_json()]
+            assert any(x["type"] == "peer_joined" and x["guest_id"] == pids[1]["participant_id"]
+                       for x in seen)
+            # each guest offer is stamped with its own guest_id
+            g1.send_json({"type": "offer", "sdp": {"type": "offer", "sdp": "a"}})
+            m = owner_ws.receive_json()
+            assert m["type"] == "offer" and m["guest_id"] == pids[0]["participant_id"]
+            g2.send_json({"type": "offer", "sdp": {"type": "offer", "sdp": "b"}})
+            m = owner_ws.receive_json()
+            assert m["type"] == "offer" and m["guest_id"] == pids[1]["participant_id"]
+            # owner answer routed to ONE guest only
+            owner_ws.send_json({"type": "answer", "guest_id": pids[1]["participant_id"],
+                                "sdp": {"type": "answer", "sdp": "ans"}})
+            m = g2.receive_json()
+            assert m["type"] == "answer"
+            # chat carries guest name; recording reaches guests
+            g1.send_json({"type": "chat", "text": "hello from A"})
+            m = owner_ws.receive_json()
+            assert m["type"] == "chat" and m["guest_name"] == "A"
+            assert g2.receive_json()["type"] == "chat"
+            owner_ws.send_json({"type": "recording", "on": True})
+            assert g1.receive_json()["type"] == "recording"
+            assert g2.receive_json()["type"] == "recording"
+            # guest A stops over WS: B stays live, session stays active
+            g1.send_json({"type": "stop"})
+            m = owner_ws.receive_json()
+            assert m["type"] in ("guest_left", "peer_left")
+            # drain possible second notice
+            try:
+                owner_ws.receive_json()
+            except Exception:
+                pass
+    detail = client.get(f"/api/sessions/{s['id']}", headers=h).json()
+    assert detail["status"] == "active" and detail["guest_count"] == 1
+
+
+def test_v200_stats_config_health_og_pwa():
+    h = owner_headers("stats200@gmail.com")
+    s = make_session(h)
+    client.post(f"/api/guest/{s['guest_token']}/consent",
+                json={"guest_name": "Stat Guest", "granted_permissions": ["camera", "location"]})
+    r = client.get("/api/stats", headers=h)
+    assert r.status_code == 200, r.text
+    d = r.json()
+    assert d["total_sessions"] >= 1 and d["total_guests"] >= 1
+    assert len(d["last_7_days"]) == 7 and d["last_7_days"][-1]["count"] >= 1
+    assert d["permission_counts"].get("camera", 0) >= 1
+    assert client.get("/api/stats").status_code == 401
+    health = client.get("/health").json()
+    assert health["version"] == "2.0.0" and health["db"] == "sqlite"
+    assert health["max_guests"] == 3 and "turn_configured" in health
+    cfg = client.get("/api/config").json()
+    assert cfg["max_guests"] == 3 and cfg["db"] == "sqlite"
+    # OG invite preview carries owner + title, no token leak beyond the URL itself
+    page = client.get(f"/join/{s['guest_token']}").text
+    assert "og:title" in page and "Shahidur" in page and "og.svg" in page
+    assert "__OG_TITLE__" not in page
+    # PWA: service worker + svg icons + manifest
+    sw = client.get("/sw.js")
+    assert sw.status_code == 200 and "camlink" in sw.text.lower()
+    assert client.get("/static/icon.svg").status_code == 200
+    assert client.get("/static/og.svg").status_code == 200
+    icons = client.get("/manifest.webmanifest").json()["icons"]
+    assert any(i["src"].endswith(".svg") for i in icons)
+    # me: avatar initials
+    me = client.get("/api/me", headers=h).json()
+    assert me["initials"]
+
+
+def test_v200_turn_env_and_redesign_markers(monkeypatch):
+    monkeypatch.setenv("TURN_URL", "turn:turn.example.com:3478,turns:turn.example.com:5349")
+    monkeypatch.setenv("TURN_USERNAME", "u1")
+    monkeypatch.setenv("TURN_CREDENTIAL", "c1")
+    d = client.get("/api/ice-servers").json()
+    assert d["turn_configured"] is True
+    turn = [x for x in d["iceServers"] if any(u.startswith("turn") for u in x["urls"])][0]
+    assert turn["username"] == "u1" and len(turn["urls"]) == 2
+    assert client.get("/api/config").json()["turn_configured"] is True
+    owner = client.get("/").text
+    for marker in ["camlink_theme", "SpeechRecognition", "bn-BD", "guestGrid",
+                   "api/stats", "beforeinstallprompt", "serviceWorker",
+                   "maxGuests", "og:title"]:
+        assert marker in owner, marker
+    guest = client.get("/join/abc").text
+    assert "camlink_theme" in guest and "X-Participant-Id" in guest
+    admin = client.get("/admin").text
+    assert "camlink_theme" in admin
