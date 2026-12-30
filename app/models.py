@@ -12,6 +12,7 @@ class Owner(Base):
     password_hash = Column(String(512), nullable=False)
     display_name = Column(String(120), default="")
     created_at = Column(DateTime(timezone=True), default=now)
+    last_login_at = Column(DateTime(timezone=True), nullable=True)
 
 class LinkSession(Base):
     __tablename__ = "link_sessions"

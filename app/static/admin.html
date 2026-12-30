@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="bn"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>CamLink Pro — Admin</title>
+<style>
+body{font-family:system-ui,sans-serif;margin:0;padding:16px;background:#0f172a;color:#e2e8f0}
+.card{background:#1e293b;border-radius:16px;padding:16px;margin:12px auto;max-width:1000px}
+input,button{padding:12px;border-radius:10px;border:1px solid #475569;font-size:16px}
+input{width:100%;box-sizing:border-box;background:#0f172a;color:#fff}
+button{background:#2563eb;color:#fff;border:0;width:100%;margin-top:10px;font-weight:700}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{padding:8px;border-bottom:1px solid #334155;text-align:left;word-break:break-word}
+.stats{display:flex;gap:10px;flex-wrap:wrap}.stat{background:#0f172a;border-radius:12px;padding:12px;min-width:110px}
+.stat b{font-size:26px;display:block}.warn{background:#422006;border:1px solid #92400e;padding:12px;border-radius:12px}
+.scroll{overflow-x:auto}
+</style></head><body>
+<div class="card">
+<h1>🔐 CamLink Pro Admin</h1>
+<p>শুধু site owner-এর জন্য। Admin key দিন।</p>
+<div class="warn">⚠️ User-দের password hash করে রাখা হয়, আসল password কেউ দেখতে পারে না — এই panel-এও কখনো দেখানো হয় না।<br>
+Passwords are stored hashed and are never shown here.</div>
+<p><input id="adminKey" type="password" placeholder="ADMIN_KEY" autocomplete="off"></p>
+<button id="loadBtn" onclick="loadAdmin()">দেখাও / Load</button>
+<p id="msg"></p>
+</div>
+<div id="out"></div>
+<script>
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const fmt=s=>s?new Date(s).toLocaleString():"—";
+document.getElementById("adminKey").value=sessionStorage.getItem("camlink_admin_key")||"";
+async function loadAdmin(){
+  const key=document.getElementById("adminKey").value.trim();
+  const msg=document.getElementById("msg"); msg.textContent="Loading…";
+  try{
+    const r=await fetch("/api/admin/overview",{headers:{"X-Admin-Key":key}});
+    const d=await r.json().catch(()=>({}));
+    if(!r.ok) throw new Error(d.detail||("Error "+r.status));
+    sessionStorage.setItem("camlink_admin_key",key);
+    msg.textContent="";
+    const users=d.users.map(u=>`<tr><td>${esc(u.name)||"—"}</td><td>${esc(u.email)}</td><td>${fmt(u.registered_at)}</td><td>${fmt(u.last_login_at)}</td><td>${u.sessions}</td><td>${u.active_sessions}</td></tr>`).join("");
+    const sess=d.recent_sessions.map(s=>`<tr><td>#${s.id}</td><td>${esc(s.owner_name)}<br><small>${esc(s.owner_email)}</small></td><td>${esc(s.title)}</td><td>${esc(s.status)}${s.guest_connected?" ● guest":""}</td><td>${esc(s.guest_name)||"—"}</td><td>${fmt(s.created_at)}</td></tr>`).join("");
+    const audit=Object.entries(d.audit_summary).map(([k,v])=>`<tr><td>${esc(k)}</td><td>${v}</td></tr>`).join("");
+    document.getElementById("out").innerHTML=`
+    <div class="card"><div class="stats">
+      <div class="stat"><b>${d.total_users}</b>মোট user</div>
+      <div class="stat"><b>${d.total_sessions}</b>মোট session</div>
+      <div class="stat"><b>${d.active_sessions}</b>Active session</div>
+      <div class="stat"><b>v${esc(d.version)}</b>Version</div>
+    </div><p>${esc(d.note)}</p></div>
+    <div class="card"><h2>👥 Users (কারা register করছে)</h2><div class="scroll"><table>
+      <tr><th>নাম</th><th>Email</th><th>Register</th><th>শেষ login</th><th>Session</th><th>Active</th></tr>${users||'<tr><td colspan="6">কোনো user নাই</td></tr>'}
+    </table></div></div>
+    <div class="card"><h2>📹 Recent sessions</h2><div class="scroll"><table>
+      <tr><th>ID</th><th>Owner</th><th>Title</th><th>Status</th><th>Guest</th><th>তৈরি</th></tr>${sess||'<tr><td colspan="6">কোনো session নাই</td></tr>'}
+    </table></div></div>
+    <div class="card"><h2>🧾 Audit summary</h2><table><tr><th>Event</th><th>Count</th></tr>${audit}</table></div>`;
+  }catch(e){ msg.textContent="❌ "+e.message; }
+}
+if(sessionStorage.getItem("camlink_admin_key")) loadAdmin();
+</script></body></html>

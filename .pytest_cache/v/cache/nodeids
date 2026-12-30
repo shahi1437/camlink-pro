@@ -1,4 +1,5 @@
 [
+  "tests/test_app.py::test_admin_panel_auth_and_no_passwords",
   "tests/test_app.py::test_consent_flow_and_no_access_before_consent",
   "tests/test_app.py::test_default_expiry_is_10_minutes",
   "tests/test_app.py::test_file_contacts_and_owner_download",

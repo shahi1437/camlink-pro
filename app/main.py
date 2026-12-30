@@ -2,7 +2,7 @@
 No covert access: guest sees exactly what is requested, must tap Allow,
 sees a LIVE indicator, and can stop instantly at any time.
 """
-import asyncio, io, json, os, re
+import asyncio, hmac, io, json, os, re
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
 
@@ -17,7 +17,7 @@ from .models import Owner, LinkSession, SharedFile, SharedContact, LocationPing,
 from .security import hash_password, verify_password, hash_token, new_token, make_jwt, verify_jwt
 from .ratelimit import rate_limit
 
-VERSION = "1.1.2"
+VERSION = "1.2.0"
 BASE_DIR = Path(__file__).resolve().parent.parent
 UPLOAD_DIR = Path(os.environ.get("UPLOAD_DIR", BASE_DIR / "uploads"))
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
@@ -26,6 +26,15 @@ ALLOWED_PERMISSIONS = {"camera", "microphone", "location", "screen", "files", "c
 ALLOWED_FILE_TYPES = ("image/", "video/", "audio/", "application/pdf", "text/plain")
 
 Base.metadata.create_all(bind=engine)
+# lightweight migration for existing DBs (create_all does not add columns)
+try:
+    from sqlalchemy import inspect as _inspect, text as _text
+    _cols = [c["name"] for c in _inspect(engine).get_columns("owners")]
+    if "last_login_at" not in _cols:
+        with engine.begin() as _conn:
+            _conn.execute(_text("ALTER TABLE owners ADD COLUMN last_login_at TIMESTAMP WITH TIME ZONE"))
+except Exception:
+    pass
 app = FastAPI(title="CamLink Pro", version=VERSION)
 app.mount("/static", StaticFiles(directory=Path(__file__).parent / "static"), name="static")
 
@@ -126,6 +135,9 @@ def page(name):
 @app.get("/", response_class=HTMLResponse)
 def home(): return page("owner.html")
 
+@app.get("/admin", response_class=HTMLResponse)
+def admin_page(): return page("admin.html")
+
 @app.get("/join/{token}", response_class=HTMLResponse)
 def join_page(token: str): return page("guest.html")
 
@@ -151,7 +163,7 @@ def register(body: AuthIn, request: Request, db: Session = Depends(get_db)):
         raise HTTPException(422, "Valid email required")
     if db.query(Owner).filter_by(email=email).first():
         raise HTTPException(409, "Email already registered, please login")
-    owner = Owner(email=email, password_hash=hash_password(body.password), display_name=body.display_name[:120])
+    owner = Owner(email=email, password_hash=hash_password(body.password), display_name=body.display_name[:120], last_login_at=now())
     db.add(owner); db.commit(); db.refresh(owner)
     audit(db, "owner_registered", owner_id=owner.id, ip=client_ip(request))
     return {"token": make_jwt(owner.id), "email": email}
@@ -163,6 +175,7 @@ def login(body: AuthIn, request: Request, db: Session = Depends(get_db)):
     if not owner or not verify_password(body.password, owner.password_hash):
         audit(db, "login_failed", owner_id=owner.id if owner else None, ip=client_ip(request))
         raise HTTPException(401, "Wrong email or password")
+    owner.last_login_at = now(); db.commit()
     audit(db, "owner_login", owner_id=owner.id, ip=client_ip(request))
     return {"token": make_jwt(owner.id), "email": owner.email}
 
@@ -251,6 +264,64 @@ def audit_list(owner: Owner = Depends(current_owner), db: Session = Depends(get_
     rows = db.query(AuditLog).filter_by(owner_id=owner.id).order_by(AuditLog.id.desc()).limit(200).all()
     return [{"event": r.event, "session_id": r.session_id, "detail": r.detail,
              "at": r.created_at.isoformat() if r.created_at else None} for r in rows]
+
+
+# ---------- admin panel (site owner only, ADMIN_KEY) ----------
+def require_admin(request: Request, x_admin_key: str = Header(default="")):
+    rate_limit(request, "admin", 20)
+    key = os.environ.get("ADMIN_KEY", "")
+    if not key:
+        raise HTTPException(503, "Admin panel not configured: set ADMIN_KEY env var")
+    if not x_admin_key or not hmac.compare_digest(x_admin_key, key):
+        raise HTTPException(401, "Admin key required / সঠিক admin key দিন")
+    return True
+
+@app.get("/api/admin/overview")
+def admin_overview(_admin=Depends(require_admin), db: Session = Depends(get_db)):
+    # NOTE: passwords are stored only as hashes and are NEVER returned here.
+    from sqlalchemy import func
+    owners = db.query(Owner).order_by(Owner.id.desc()).all()
+    sess_counts = dict(db.query(LinkSession.owner_id, func.count(LinkSession.id)).group_by(LinkSession.owner_id).all())
+    active_counts = dict(db.query(LinkSession.owner_id, func.count(LinkSession.id))
+                         .filter(LinkSession.status == "active").group_by(LinkSession.owner_id).all())
+    last_sess = dict(db.query(LinkSession.owner_id, func.max(LinkSession.created_at)).group_by(LinkSession.owner_id).all())
+    users = [{
+        "id": o.id, "name": o.display_name or "", "email": o.email,
+        "registered_at": o.created_at.isoformat() if o.created_at else None,
+        "last_login_at": o.last_login_at.isoformat() if o.last_login_at else None,
+        "sessions": sess_counts.get(o.id, 0),
+        "active_sessions": active_counts.get(o.id, 0),
+        "last_session_at": last_sess[o.id].isoformat() if last_sess.get(o.id) else None,
+    } for o in owners]
+    by_status = dict(db.query(LinkSession.status, func.count(LinkSession.id)).group_by(LinkSession.status).all())
+    owner_map = {o.id: o for o in owners}
+    recent = db.query(LinkSession).order_by(LinkSession.id.desc()).limit(50).all()
+    recent_sessions = [{
+        "id": s.id, "title": s.title, "status": s.status, "guest_name": s.guest_name,
+        "owner_name": (owner_map[s.owner_id].display_name or owner_map[s.owner_id].email) if s.owner_id in owner_map else "",
+        "owner_email": owner_map[s.owner_id].email if s.owner_id in owner_map else "",
+        "created_at": s.created_at.isoformat() if s.created_at else None,
+        "started_at": s.started_at.isoformat() if s.started_at else None,
+        "ended_at": s.ended_at.isoformat() if s.ended_at else None,
+        "guest_connected": "guest" in peers.get(s.id, {}),
+        "owner_connected": "owner" in peers.get(s.id, {}),
+    } for s in recent]
+    audit_counts = dict(db.query(AuditLog.event, func.count(AuditLog.id)).group_by(AuditLog.event).all())
+    recent_audit = db.query(AuditLog).order_by(AuditLog.id.desc()).limit(50).all()
+    return {
+        "version": VERSION,
+        "total_users": len(owners),
+        "total_sessions": sum(by_status.values()),
+        "active_sessions": by_status.get("active", 0),
+        "sessions_by_status": by_status,
+        "users": users,
+        "recent_sessions": recent_sessions,
+        "audit_summary": audit_counts,
+        "recent_audit": [{"event": r.event, "session_id": r.session_id,
+                          "owner_email": owner_map[r.owner_id].email if r.owner_id in owner_map else "",
+                          "at": r.created_at.isoformat() if r.created_at else None} for r in recent_audit],
+        "note": "Passwords are hashed and never shown / পাসওয়ার্ড hash করা থাকে, কখনো দেখানো হয় না",
+    }
 
 # ---------- guest (consent-first) ----------
 @app.get("/api/guest/{token}")

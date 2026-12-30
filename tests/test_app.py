@@ -141,7 +141,7 @@ def test_v11_pages_have_new_features():
     guest = client.get("/join/abc").text
     for marker in ["switchCamera", "toggleTorch", "recording", "setLang", "chat"]:
         assert marker in guest, marker
-    assert client.get("/health").json()["version"] == "1.1.2"
+    assert client.get("/health").json()["version"] == "1.2.0"
 
 def test_default_expiry_is_10_minutes():
     from datetime import datetime
@@ -218,3 +218,43 @@ def test_v112_id_conflicts_and_autoplay_and_expiry():
                     "x-forwarded-host": "camlink-pro.onrender.com"},
                     json={"permissions": ["camera"]})
     assert r.json()["invite_url"].startswith("https://camlink-pro.onrender.com/join/")
+
+
+def test_admin_panel_auth_and_no_passwords():
+    import json as _json
+    os.environ["ADMIN_KEY"] = "test-admin-key-123"
+    try:
+        h = owner_headers("admincheck@test.com")
+        s = make_session(h)
+        # page loads and states passwords are never shown
+        page = client.get("/admin")
+        assert page.status_code == 200 and "Admin" in page.text
+        assert "never shown" in page.text
+        # no key / wrong key rejected
+        assert client.get("/api/admin/overview").status_code == 401
+        assert client.get("/api/admin/overview", headers={"X-Admin-Key": "wrong"}).status_code == 401
+        # correct key works, user list includes the registered user with last_login
+        r = client.get("/api/admin/overview", headers={"X-Admin-Key": "test-admin-key-123"})
+        assert r.status_code == 200, r.text
+        d = r.json()
+        assert d["total_users"] >= 1 and d["total_sessions"] >= 1
+        me = [u for u in d["users"] if u["email"] == "admincheck@test.com"]
+        assert me and me[0]["name"] == "Shahidur" and me[0]["sessions"] >= 1
+        assert me[0]["registered_at"] and me[0]["last_login_at"]
+        assert any(x["id"] == s["id"] for x in d["recent_sessions"])
+        assert isinstance(d["audit_summary"], dict)
+        # NEVER any password or hash anywhere in the response
+        blob = _json.dumps(d).lower()
+        assert "password_hash" not in blob and "password123" not in blob
+        from app.main import SessionLocal
+        from app.models import Owner
+        db = SessionLocal(); row = db.query(Owner).filter_by(email="admincheck@test.com").first()
+        assert row.password_hash.lower() not in blob
+        assert row.last_login_at is not None
+        db.close()
+        # login updates last_login_at
+        assert client.post("/api/auth/login", json={"email": "admincheck@test.com", "password": "password123"}).status_code == 200
+    finally:
+        os.environ.pop("ADMIN_KEY", None)
+    # without ADMIN_KEY configured, panel API is disabled (503), not open
+    assert client.get("/api/admin/overview", headers={"X-Admin-Key": "anything"}).status_code == 503

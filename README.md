@@ -1,4 +1,4 @@
-# CamLink Pro v1.1.2
+# CamLink Pro v1.2.0
 
 Consent-first invite-link sharing: owner একটা link/QR পাঠায়, guest (Android Chrome / iPhone Safari)
 নিজে দেখে Allow করলেই শুধু camera, microphone, location, screen, বেছে দেওয়া file/contact share হয়।
@@ -95,3 +95,16 @@ Firewall-এ UDP 3478 ও 49152–49200 খুলতে হবে। coturn free
 
 ## TURN (if video fails on mobile data but works on Wi-Fi)
 STUN-only cannot cross some mobile NATs. Free option without card: create a free account at https://www.metered.ca/tools/openrelay/ (Open Relay, free tier) or self-host coturn (docker-compose profile included). Then set Render env vars TURN_URL (comma-separated turn:/turns: urls), TURN_USERNAME, TURN_CREDENTIAL and redeploy. No paid plan needed for the app itself.
+
+
+## v1.2.0 — Admin panel
+- `/admin` page + `GET /api/admin/overview`, protected by `ADMIN_KEY` env var
+  (constant-time compare, rate limited). Shows total users, user list
+  (name, email, registered date, last login, sessions per user),
+  active/recent sessions, and audit summary.
+- Passwords are stored only as hashes and are NEVER shown in the admin panel.
+- Render: service → Environment → add `ADMIN_KEY` = a long random secret →
+  Save (redeploys). Then open `https://camlink-pro.onrender.com/admin` and
+  enter that key. Without `ADMIN_KEY` set, the admin API returns 503.
+- Note: Render free SQLite resets on redeploy/restart, so the user list
+  only shows users registered since the last restart.
