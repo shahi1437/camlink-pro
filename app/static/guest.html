@@ -197,8 +197,8 @@ async function connectWs(){const gen=++wsGen;pendingIce=[];try{ws?.close()}catch
  screenStream?.getTracks().forEach(tr=>pc.addTrack(tr,screenStream));
  pc.onicecandidate=e=>{if(e.candidate)ws?.send(JSON.stringify({type:"ice",candidate:e.candidate}))};
  const proto=location.protocol==="https:"?"wss":"ws";
- const pidQ=participantId?`&pid=${encodeURIComponent(participantId)}&ptok=${encodeURIComponent(participantToken)}`:"";
- ws=new WebSocket(`${proto}://${location.host}/ws/${sid}?role=guest&token=${encodeURIComponent(token)}${pidQ}`);
+ let ticket="";try{ticket=(await fetch(`/api/guest/${token}/ws-ticket`,{method:"POST",headers:guestHeaders()}).then(r=>r.json())).ticket}catch(_){}
+ ws=new WebSocket(`${proto}://${location.host}/ws/${sid}?ticket=${encodeURIComponent(ticket||"")}`);
  ws.onopen=async()=>{reconnectMs=1000;liveMsg.textContent=t("connected");sendBattery();
   const offer=await pc.createOffer();await pc.setLocalDescription(offer);ws.send(JSON.stringify({type:"offer",sdp:offer}))};
  ws.onmessage=async e=>{const m=JSON.parse(e.data);

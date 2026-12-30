@@ -41,11 +41,11 @@ document.getElementById("adminKey").value=sessionStorage.getItem("camlink_admin_
 function badge(label,value,cls){return `<span class="badge ${cls||""}">${esc(label)}: ${esc(value)}</span>`}
 async function loadAdmin(useKey){
   const msg=document.getElementById("msg"), hint=document.getElementById("hint");
-  const jwt=localStorage.getItem("camlink_jwt")||"";
+  const jwt="";localStorage.removeItem("camlink_jwt");
   const key=document.getElementById("adminKey").value.trim();
   const headers={};
   if(useKey&&key) headers["X-Admin-Key"]=key;
-  else if(jwt) headers["Authorization"]="Bearer "+jwt;
+  
   else if(key) headers["X-Admin-Key"]=key;
   else { hint.innerHTML='আগে home page-এ <b>নিজের email</b> দিয়ে login/register করো, তারপর এখানে ফিরে আসো।<br><br><a href="/" style="display:block;text-align:center;background:linear-gradient(135deg,#7c3aed,#2563eb);color:#fff;padding:14px;border-radius:12px;font-weight:700;text-decoration:none">🏠 Home page-এ যাও, login করো</a>'; return; }
   msg.textContent="⏳ Loading… server ঘুম থেকে উঠতে ১ মিনিট পর্যন্ত লাগতে পারে, page বন্ধ কইরো না।";
@@ -58,7 +58,7 @@ async function loadAdmin(useKey){
     const d=await r.json().catch(()=>({}));
     if(r.status===401||r.status===403){
       const cur=localStorage.getItem("camlink_email")||"";
-      if(r.status===401){localStorage.removeItem("camlink_jwt");localStorage.removeItem("camlink_email")}
+      if(r.status===401){localStorage.removeItem("camlink_email")}
       hint.innerHTML=(r.status===403
         ? 'তুমি এখন <b>'+esc(cur||"অন্য account")+'</b> দিয়ে login করা, এইটা admin না।<br>Admin হইতে <b>shahidurrahmanshahi706@gmail.com</b> দিয়ে login করতে হইবো।'
         : 'Login করা নাই বা login মেয়াদ শেষ। Home page-এ <b>shahidurrahmanshahi706@gmail.com</b> দিয়ে login/register করো।')

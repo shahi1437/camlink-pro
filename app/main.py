@@ -2,7 +2,7 @@
 No covert access: guest sees exactly what is requested, must tap Allow,
 sees a LIVE indicator, and can stop instantly at any time.
 """
-import asyncio, hmac, io, json, logging, os, re
+import asyncio, hmac, io, json, logging, os, re, secrets as _secrets, threading, time
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
 
@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 from .db import Base, engine, get_db, SessionLocal, db_type
 from .models import (Owner, LinkSession, SharedFile, SharedContact, LocationPing,
                      AuditLog, GuestParticipant, now)
-from .security import (hash_password, verify_password, hash_token, new_token,
+from .security import (hash_password, verify_password, hash_token, hash_ip, new_token,
                        make_jwt, verify_jwt, verify_jwt_full, JWT_DAYS,
                        new_otp, hash_otp, verify_otp)
 from .emailcheck import validate_email, FAKE_MSG
@@ -25,7 +25,7 @@ from .mailer import (mail_configured, mail_provider, send_otp_email,
 log = logging.getLogger(__name__)
 from .ratelimit import rate_limit, rate_limit_key, client_ip_from
 
-VERSION = "3.0.1"
+VERSION = "3.0.2"
 MAX_GUESTS = 3  # one invite link, up to 3 consented guests at once
 
 def otp_enabled() -> bool:
@@ -79,13 +79,25 @@ app = FastAPI(title="CamLink Pro", version=VERSION, docs_url=None, redoc_url=Non
 
 @app.middleware("http")
 async def security_headers(request, call_next):
+    nonce = _secrets.token_urlsafe(16)
+    request.state.csp_nonce = nonce
     resp = await call_next(request)
+    if "text/html" in resp.headers.get("content-type", ""):
+        body = b"".join([chunk async for chunk in resp.body_iterator])
+        text = body.decode("utf-8", "ignore")
+        text = text.replace("<script>", f'<script nonce="{nonce}">')
+        # inline event handlers (onclick=) cannot use nonces; CSP below keeps
+        # script-src-attr for handlers only, script elements need the nonce.
+        resp = HTMLResponse(text, status_code=resp.status_code,
+                            headers={k: v for k, v in resp.headers.items()
+                                     if k.lower() not in ("content-length", "content-type")})
     resp.headers.setdefault("X-Content-Type-Options", "nosniff")
     resp.headers.setdefault("X-Frame-Options", "DENY")
     resp.headers.setdefault("Referrer-Policy", "no-referrer")
     resp.headers.setdefault("Permissions-Policy", "camera=(self), microphone=(self), geolocation=(self)")
-    resp.headers.setdefault("Content-Security-Policy",
-        "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
+    resp.headers["Content-Security-Policy"] = (
+        f"default-src 'self'; script-src 'self' 'nonce-{nonce}'; script-src-attr 'unsafe-inline'; "
+        "style-src 'self' 'unsafe-inline'; "
         "img-src 'self' data: blob:; media-src 'self' blob: data:; connect-src 'self' wss: ws:; "
         "font-src 'self' data:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'")
     if request.url.scheme == "https" or request.headers.get("x-forwarded-proto", "").split(",")[0].strip() == "https":
@@ -97,12 +109,13 @@ app.mount("/static", StaticFiles(directory=Path(__file__).parent / "static"), na
 # peer_key is "owner" or "guest:<participant_id>" (multi-guest, max 3).
 # Legacy single-guest sockets without a participant use "guest:0".
 peers: dict[int, dict[str, tuple]] = {}
+_consent_lock = threading.Lock()  # serializes max-guest check+insert (single process)
 
 def guest_key(pid) -> str:
     return f"guest:{int(pid or 0)}"
 
 def audit(db, event, owner_id=None, session_id=None, detail="", ip=""):
-    db.add(AuditLog(event=event, owner_id=owner_id, session_id=session_id, detail=detail[:500], ip=ip))
+    db.add(AuditLog(event=event, owner_id=owner_id, session_id=session_id, detail=detail[:500], ip=hash_ip(ip) if ip else ""))
     db.commit()
 
 def client_ip(request: Request) -> str:
@@ -119,8 +132,14 @@ def owner_from_token(token: str, db: Session):
         return None
     return owner
 
-def current_owner(authorization: str = Header(default=""), db: Session = Depends(get_db)) -> Owner:
+def _bearer_or_cookie(authorization: str, request: Request | None) -> str:
     token = authorization.removeprefix("Bearer ").strip()
+    if not token and request is not None:
+        token = request.cookies.get("camlink_jwt", "")
+    return token
+
+def current_owner(request: Request, authorization: str = Header(default=""), db: Session = Depends(get_db)) -> Owner:
+    token = _bearer_or_cookie(authorization, request)
     owner = owner_from_token(token, db)
     if not owner:
         raise HTTPException(401, "Login required / লগইন করুন")
@@ -135,16 +154,22 @@ def session_or_404(db, sid):
     s = db.get(LinkSession, sid)
     if not s:
         raise HTTPException(404, "Session not found")
-    if s.status == "invited" and aware(s.expires_at) < now():  # expiry kills unused invite, not a live session
-        s.status = "expired"; s.ended_at = now(); db.commit()
+    if s.status in ("invited", "active") and aware(s.expires_at) < now():
+        s.status = "expired"; s.ended_at = now()
+        db.query(GuestParticipant).filter_by(session_id=s.id, status="active").update({"status": "stopped", "ended_at": now()})
+        db.query(GuestParticipant).filter_by(session_id=s.id, status="waiting").update({"status": "stopped", "ended_at": now()})
+        db.commit()
     return s
 
 def guest_session(db, token: str) -> LinkSession:
     s = db.query(LinkSession).filter_by(guest_token_hash=hash_token(token)).first()
     if not s:
         raise HTTPException(404, "Invalid or expired invite link")
-    if s.status == "invited" and aware(s.expires_at) < now():  # expiry kills unused invite, not a live session
-        s.status = "expired"; s.ended_at = now(); db.commit()
+    if s.status in ("invited", "active") and aware(s.expires_at) < now():
+        s.status = "expired"; s.ended_at = now()
+        db.query(GuestParticipant).filter_by(session_id=s.id, status="active").update({"status": "stopped", "ended_at": now()})
+        db.query(GuestParticipant).filter_by(session_id=s.id, status="waiting").update({"status": "stopped", "ended_at": now()})
+        db.commit()
     if s.status in ("revoked", "expired", "stopped"):
         raise HTTPException(410, f"Session is {s.status}")
     return s
@@ -183,6 +208,18 @@ def session_dict(s: LinkSession, owner: Owner | None = None, db: Session | None 
         "waiting_room": bool(getattr(s, "waiting_room", False)),
         "password_required": bool(getattr(s, "link_password_hash", None)),
     }
+
+def guest_session_dict(s: LinkSession, owner: Owner | None = None):
+    """What a guest may see: own session basics only. Never other guests,
+    device info, or granted permissions of anyone."""
+    return {"id": s.id, "title": s.title, "status": s.status,
+            "owner_name": owner.display_name or owner.email if owner else "",
+            "requested_permissions": [p for p in s.requested_permissions.split(",") if p],
+            "expires_at": s.expires_at.isoformat() if s.expires_at else None,
+            "max_guests": int(s.max_guests or MAX_GUESTS),
+            "preset_guest_name": getattr(s, "preset_guest_name", "") or "",
+            "waiting_room": bool(getattr(s, "waiting_room", False)),
+            "password_required": bool(getattr(s, "link_password_hash", None))}
 
 async def _send_peer(sid: int, key: str, msg: dict):
     entry = peers.get(sid, {}).get(key)
@@ -296,7 +333,7 @@ def join_page(token: str, request: Request, db: Session = Depends(get_db)):
     text = (text.replace("__OG_TITLE__", _html.escape(title, quote=True))
                 .replace("__OG_DESC__", _html.escape(desc, quote=True))
                 .replace("__OG_IMAGE__", f"{base}/static/og.svg")
-                .replace("__OG_URL__", f"{base}/join/{token}"))
+                .replace("__OG_URL__", _html.escape(f"{base}/join/{token}", quote=True)))
     return HTMLResponse(text, headers={"Cache-Control": "no-cache, no-store, must-revalidate",
                                        "Pragma": "no-cache", "Expires": "0"})
 
@@ -316,15 +353,12 @@ def turn_configured() -> bool:
 @app.get("/health")
 def health():
     # db type only (sqlite/postgresql) — never the DATABASE_URL itself
-    return {"ok": True, "version": VERSION, "otp_enabled": otp_enabled(),
-            "db": db_type(), "mail_provider": mail_provider(),
-            "mail_configured": mail_configured(),
-            "turn_configured": turn_configured(), "max_guests": MAX_GUESTS}
+    return {"ok": True, "version": VERSION}
 
 @app.get("/api/config")
 def public_config():
     """Safe public config for the UI (no secrets, no credentials)."""
-    return {"version": VERSION, "otp_enabled": otp_enabled(), "db": db_type(),
+    return {"version": VERSION, "otp_enabled": otp_enabled(),
             "mail_configured": mail_configured(),
             "turn_configured": turn_configured(), "max_guests": MAX_GUESTS}
 
@@ -346,12 +380,12 @@ def ice_servers(request: Request, authorization: str = Header(default=""),
                 db: Session = Depends(get_db)):
     # TURN credentials are paid-bandwidth secrets: owner login or a
     # consented guest participant only, never anonymous.
-    token = authorization.removeprefix("Bearer ").strip()
+    token = _bearer_or_cookie(authorization, request)
     if not (token and owner_from_token(token, db)):
         gtok = request.headers.get("x-guest-token", "")
         s = db.query(LinkSession).filter_by(guest_token_hash=hash_token(gtok)).first() if gtok else None
         part = _participant(db, s, request) if s else None
-        if not part or part.status not in ("active", "waiting"):
+        if not part or part.status != "active":
             raise HTTPException(401, "Login required / লগইন করুন")
     """STUN always; TURN when env is set (needed on strict mobile NATs).
     Free TURN: Metered Open Relay (metered.ca, free tier, no card) or
@@ -380,9 +414,18 @@ def _real_email_or_422(raw: str) -> str:
         raise HTTPException(422, FAKE_MSG)
 
 def _auth_ok(owner):
-    return {"token": make_jwt(owner.id, auth_version=int(owner.auth_version or 0)),
-            "email": owner.email, "otp_required": False,
-            "display_name": owner.display_name or "", "expires_in_days": JWT_DAYS}
+    token = make_jwt(owner.id, auth_version=int(owner.auth_version or 0))
+    resp = JSONResponse({"token": token, "email": owner.email, "otp_required": False,
+            "display_name": owner.display_name or "", "expires_in_days": JWT_DAYS})
+    # httpOnly cookie: page JS (and any XSS) cannot read the login token.
+    resp.set_cookie("camlink_jwt", token, max_age=JWT_DAYS * 86400, httponly=True,
+                    samesite="lax", secure=bool(os.environ.get("RENDER")), path="/")
+    return resp
+
+GENERIC_AUTH_MSG = "Account thakle login korun, na thakle register korun / If you have an account, login; otherwise register"
+def _is_admin_email(email: str) -> bool:
+    admin = os.environ.get("ADMIN_EMAIL", "").strip().lower()
+    return bool(admin) and email.strip().lower() == admin
 
 def _send_otp(db, owner, request) -> dict:
     """Generate + mail a fresh OTP. Raises 503/502 with Bangla detail.
@@ -421,12 +464,14 @@ def register(body: AuthIn, request: Request, db: Session = Depends(get_db)):
     rate_limit(request, "auth", 60)
     email = _real_email_or_422(body.email)  # fake/disposable email always blocked
     owner = db.query(Owner).filter_by(email=email).first()
-    if not otp_enabled():
-        # Simple mode (default): register = account ready + logged in, no OTP/mail setup.
+    if not otp_enabled() and not _is_admin_email(email):
+        # Simple mode (default): register = account ready + logged in, no OTP.
+        # email_verified stays False until inbox proof (OTP/reset link), so a
+        # squatted email can be reclaimed by its real owner via reset link.
         if owner:
-            raise HTTPException(409, "এই email দিয়ে আগেই account আছে — Register না, Login বাটনে চাপুন / Email already registered, please login")
+            return {"otp_required": False, "message": GENERIC_AUTH_MSG}
         owner = Owner(email=email, password_hash=hash_password(body.password),
-                      display_name=body.display_name[:120], email_verified=True,
+                      display_name=body.display_name[:120], email_verified=False,
                       last_login_at=now())
         db.add(owner); db.commit(); db.refresh(owner)
         audit(db, "owner_registered", owner_id=owner.id, ip=client_ip(request))
@@ -434,7 +479,7 @@ def register(body: AuthIn, request: Request, db: Session = Depends(get_db)):
     if not otp_test_mode() and not mail_configured():
         raise HTTPException(503, SMTP_PENDING_MSG)  # never fake-send
     if owner and owner.email_verified:
-        raise HTTPException(409, "এই email দিয়ে আগেই account আছে — Register না, Login বাটনে চাপুন / Email already registered, please login")
+        return {"otp_required": False, "message": GENERIC_AUTH_MSG}
     if owner:  # unverified: register again = update password + fresh OTP
         _check_cooldown(owner)
         owner.password_hash = hash_password(body.password)
@@ -451,14 +496,12 @@ def register(body: AuthIn, request: Request, db: Session = Depends(get_db)):
 @app.post("/api/auth/verify-otp")
 def verify_otp_endpoint(body: OtpIn, request: Request, db: Session = Depends(get_db)):
     rate_limit(request, "auth", 60)
-    if not otp_enabled():
+    if not otp_enabled() and not _is_admin_email((body.email or "").strip().lower()):
         raise HTTPException(409, "OTP বন্ধ আছে — সরাসরি Login করুন / OTP is off, please login directly")
     email = _real_email_or_422(body.email)
     owner = db.query(Owner).filter_by(email=email).first()
-    if not owner:
-        raise HTTPException(404, "এই email-এ account নেই — আগে Register করুন / No account for this email")
-    if owner.email_verified:
-        raise HTTPException(409, "Email আগেই verify হয়েছে — Login করুন / Already verified, please login")
+    if not owner or owner.email_verified:
+        raise HTTPException(400, "OTP check kore abar chesta korun / Check the OTP and try again")
     otp = (body.otp or "").strip()
     if not re.fullmatch(r"\d{6}", otp):
         raise HTTPException(422, "৬ সংখ্যার OTP দিন / Enter the 6-digit OTP")
@@ -480,14 +523,14 @@ def verify_otp_endpoint(body: OtpIn, request: Request, db: Session = Depends(get
 @app.post("/api/auth/resend-otp")
 def resend_otp(body: OtpIn, request: Request, db: Session = Depends(get_db)):
     rate_limit(request, "auth", 60)
-    if not otp_enabled():
+    if not otp_enabled() and not _is_admin_email((body.email or "").strip().lower()):
         raise HTTPException(409, "OTP বন্ধ আছে — সরাসরি Login করুন / OTP is off, please login directly")
     email = _real_email_or_422(body.email)
     owner = db.query(Owner).filter_by(email=email).first()
-    if not owner:
-        raise HTTPException(404, "এই email-এ account নেই — আগে Register করুন / No account for this email")
-    if owner.email_verified:
-        raise HTTPException(409, "Email আগেই verify হয়েছে — Login করুন / Already verified, please login")
+    if not owner or owner.email_verified:
+        return {"otp_required": True, "email": email,
+                "message": "Account thakle OTP pathano hoyeche / If an account exists, an OTP was sent",
+                "expires_in_minutes": OTP_TTL_MIN, "resend_cooldown_seconds": OTP_COOLDOWN_SEC}
     _check_cooldown(owner)
     return _send_otp(db, owner, request)
 
@@ -500,10 +543,7 @@ def login(body: AuthIn, request: Request, db: Session = Depends(get_db)):
     if not owner or not verify_password(body.password, owner.password_hash):
         audit(db, "login_failed", owner_id=owner.id if owner else None, ip=client_ip(request))
         raise HTTPException(401, "Email বা password ভুল। আগে register না করে থাকলে আগে Register করুন / Wrong email or password")
-    if not otp_enabled() and not owner.email_verified:
-        owner.email_verified = True  # OTP off: old unverified account just logs in
-        owner.otp_hash = None; owner.otp_expires_at = None; owner.otp_attempts = 0
-    if otp_enabled() and not owner.email_verified:
+    if (otp_enabled() or _is_admin_email(email)) and not owner.email_verified:
         return JSONResponse(status_code=403, content={
             "detail": "আগে email-এ পাঠানো OTP দিয়ে verify করুন / Verify your email with the OTP first",
             "otp_required": True, "email": owner.email})
@@ -578,6 +618,12 @@ def me(owner: Owner = Depends(current_owner)):
             "initials": initials, "email_verified": bool(owner.email_verified),
             "last_login_at": owner.last_login_at.isoformat() if owner.last_login_at else None}
 
+@app.post("/api/auth/logout")
+def logout():
+    resp = JSONResponse({"ok": True})
+    resp.delete_cookie("camlink_jwt", path="/")
+    return resp
+
 # ---------- sessions (owner) ----------
 @app.post("/api/sessions")
 def create_session(body: CreateSessionIn, request: Request, owner: Owner = Depends(current_owner), db: Session = Depends(get_db)):
@@ -647,11 +693,12 @@ async def approve_guest(sid:int,gid:int,owner:Owner=Depends(current_owner),db:Se
     part=db.get(GuestParticipant,gid)
     if not part or part.session_id!=sid: raise HTTPException(404,"Guest not found")
     if part.status!="waiting": raise HTTPException(409,"Guest waiting room-e nai")
-    if db.query(GuestParticipant).filter_by(session_id=sid,status="active").count()>=int(s.max_guests or MAX_GUESTS):
-        raise HTTPException(409,"Guest full")
-    part.status="active"; db.commit(); _sync_session_granted(db,s); db.commit()
+    with _consent_lock:
+        if db.query(GuestParticipant).filter_by(session_id=sid,status="active").count()>=int(s.max_guests or MAX_GUESTS):
+            raise HTTPException(409,"Guest full")
+        part.status="active"; db.commit(); _sync_session_granted(db,s); db.commit()
     await broadcast(sid,{"type":"approved","guest_id":gid},only_key=guest_key(gid))
-    await broadcast(sid,{"type":"guest_joined","guest_id":gid,"guest_name":part.name})
+    await broadcast(sid,{"type":"guest_joined","guest_id":gid,"guest_name":part.name},only_key="owner")
     return {"ok":True}
 @app.post("/api/sessions/{sid}/guests/{gid}/block")
 async def block_guest(sid:int,gid:int,owner:Owner=Depends(current_owner),db:Session=Depends(get_db)):
@@ -662,18 +709,22 @@ async def block_guest(sid:int,gid:int,owner:Owner=Depends(current_owner),db:Sess
     if part.status not in ("active","waiting"): raise HTTPException(409,"Guest active na")
     part.status="blocked"; part.ended_at=now(); db.commit(); _sync_session_granted(db,s); db.commit()
     await broadcast(sid,{"type":"blocked","guest_id":gid},only_key=guest_key(gid))
-    await broadcast(sid,{"type":"guest_left","guest_id":gid,"guest_name":part.name,"by":"owner"},exclude_key=guest_key(gid))
+    await broadcast(sid,{"type":"guest_left","guest_id":gid,"guest_name":part.name,"by":"owner"},only_key="owner")
     return {"ok":True}
 @app.get("/api/sessions/{sid}/qr.svg")
-def session_qr(sid: int, url: str, owner: Owner = Depends(current_owner), db: Session = Depends(get_db)):
+def session_qr(sid: int, url: str, request: Request, owner: Owner = Depends(current_owner), db: Session = Depends(get_db)):
     s = session_or_404(db, sid)
     if s.owner_id != owner.id: raise HTTPException(403, "Not your session")
-    m = re.search(r"/join/([A-Za-z0-9_-]+)$", url.split("?")[0])
-    if not m or not hmac.compare_digest(hash_token(m.group(1)), s.guest_token_hash):
+    from urllib.parse import urlparse
+    parsed = urlparse(url)
+    m = re.fullmatch(r"/join/([A-Za-z0-9_-]+)", parsed.path or "")
+    if not m or parsed.query or parsed.fragment or parsed.username or \
+            not hmac.compare_digest(hash_token(m.group(1)), s.guest_token_hash):
         raise HTTPException(422, "QR url must be this session's invite url")
     import segno
     buf = io.BytesIO()
-    segno.make(url, error="m").save(buf, kind="svg", scale=6)
+    # Canonical URL only: supplied host is never encoded into the QR.
+    segno.make(f"{_base_url(request)}/join/{m.group(1)}", error="m").save(buf, kind="svg", scale=6)
     return Response(buf.getvalue(), media_type="image/svg+xml")
 
 @app.get("/api/sessions/{sid}/files/{fid}")
@@ -733,14 +784,15 @@ def require_admin(request: Request, authorization: str = Header(default=""),
                   x_admin_key: str = Header(default=""), db: Session = Depends(get_db)):
     rate_limit(request, "admin", 60)
     # Easy way: normal owner login. Only the site owner's email counts.
-    token = authorization.removeprefix("Bearer ").strip()
+    token = _bearer_or_cookie(authorization, request)
     if token:
         owner = owner_from_token(token, db)
         if owner:
             admin_email = os.environ.get("ADMIN_EMAIL", "").strip().lower()
-            if admin_email and owner.email.strip().lower() == admin_email:
+            if admin_email and owner.email.strip().lower() == admin_email and owner.email_verified:
                 return True
-            raise HTTPException(403, "এই account admin না / This account is not the site admin")
+            if not x_admin_key:
+                raise HTTPException(403, "এই account admin না / This account is not the site admin")
     # Fallback: ADMIN_KEY header (unchanged).
     key = os.environ.get("ADMIN_KEY", "")
     if x_admin_key:
@@ -872,7 +924,7 @@ async def guest_consent(token: str, body: ConsentIn, request: Request, db: Sessi
         rate_limit_key("link-pw", str(s.id), 8, 600)
         if not verify_password(body.link_password or "", s.link_password_hash):
             raise HTTPException(401, "Link password vul / Wrong link password")
-    ip_hash = hash_token(client_ip(request))
+    ip_hash = hash_ip(client_ip(request))
     blocked = db.query(GuestParticipant).filter_by(session_id=s.id, status="blocked").all()
     if any((b.ip_hash and hmac.compare_digest(b.ip_hash, ip_hash)) or
            (body.guest_name.strip() and b.name == body.guest_name.strip()[:120]) for b in blocked):
@@ -881,35 +933,38 @@ async def guest_consent(token: str, body: ConsentIn, request: Request, db: Sessi
     granted = [p for p in body.granted_permissions if p in requested and p in ALLOWED_PERMISSIONS]
     if not granted:
         raise HTTPException(422, "Please allow at least one item, or close this page to decline")
-    active = db.query(GuestParticipant).filter(
-        GuestParticipant.session_id == s.id,
-        GuestParticipant.status.in_(("active", "waiting"))).count()
-    if active >= int(s.max_guests or MAX_GUESTS):
-        raise HTTPException(409, f"এই link-এ এখন {s.max_guests or MAX_GUESTS} জন guest আছেন — জায়গা খালি নাই, পরে আবার চেষ্টা করুন / This invite is full")
-    device_info = {k: str(v)[:200] for k, v in body.device_info.items()
-                   if k in ("platform", "language", "screen", "timezone", "browser")}
-    ptok = new_token()
-    waiting = bool(getattr(s, "waiting_room", False))
-    part = GuestParticipant(session_id=s.id, name=(body.guest_name or getattr(s,"preset_guest_name","") or "")[:120],
-                            token_hash=hash_token(ptok), status="waiting" if waiting else "active",
-                            granted_permissions=",".join(granted), ip_hash=ip_hash,
-                            device_info=json.dumps(device_info if "device" in granted else {}))
-    db.add(part)
-    s.guest_name = body.guest_name[:120] or s.guest_name
-    s.device_info = json.dumps(device_info if "device" in granted else json.loads(s.device_info or "{}"))
-    if not waiting:
-        s.status = "active"; s.started_at = s.started_at or now()
-    elif s.status == "invited":
-        s.status = "active"; s.started_at = s.started_at or now()
-    db.commit(); db.refresh(part)
-    _sync_session_granted(db, s); db.commit()
+    with _consent_lock:  # max-guest check+insert atomic in-process
+        active = db.query(GuestParticipant).filter(
+            GuestParticipant.session_id == s.id,
+            GuestParticipant.status.in_(("active", "waiting"))).count()
+        if active >= int(s.max_guests or MAX_GUESTS):
+            raise HTTPException(409, f"এই link-এ এখন {s.max_guests or MAX_GUESTS} জন guest আছেন — জায়গা খালি নাই, পরে আবার চেষ্টা করুন / This invite is full")
+        device_info = {k: str(v)[:200] for k, v in body.device_info.items()
+                       if k in ("platform", "language", "screen", "timezone", "browser")}
+        ptok = new_token()
+        waiting = bool(getattr(s, "waiting_room", False))
+        part = GuestParticipant(session_id=s.id, name=(body.guest_name or getattr(s,"preset_guest_name","") or "")[:120],
+                                token_hash=hash_token(ptok), status="waiting" if waiting else "active",
+                                granted_permissions=",".join(granted), ip_hash=ip_hash,
+                                device_info=json.dumps(device_info if "device" in granted else {}))
+        db.add(part)
+        s.guest_name = body.guest_name[:120] or s.guest_name
+        s.device_info = json.dumps(device_info if "device" in granted else json.loads(s.device_info or "{}"))
+        if not waiting:
+            s.status = "active"; s.started_at = s.started_at or now()
+        elif s.status == "invited":
+            s.status = "active"; s.started_at = s.started_at or now()
+        db.commit(); db.refresh(part)
+        _sync_session_granted(db, s); db.commit()
     audit(db, "guest_consented", s.owner_id, s.id,
           f"guest#{part.id} {part.name}: {','.join(granted)}", client_ip(request))
-    await broadcast(s.id, {"type": "status", "session": session_dict(s, None, db)})
+    await broadcast(s.id, {"type": "status", "session": session_dict(s, None, db)}, only_key="owner")
     await broadcast(s.id, {"type": "guest_joined", "guest_id": part.id,
                            "guest_name": part.name, "granted_permissions": granted,
-                           "session_id": s.id})
-    return {**session_dict(s, db.get(Owner, s.owner_id), db),
+                           "session_id": s.id}, only_key="owner")
+    return {**guest_session_dict(s, db.get(Owner, s.owner_id)),
+            "granted_permissions": granted,
+            "guest_count": db.query(GuestParticipant).filter_by(session_id=s.id, status="active").count(),
             "participant_id": part.id, "guest_id": part.id, "participant_token": ptok, "waiting": waiting}
 
 @app.post("/api/guest/{token}/permissions")
@@ -924,8 +979,8 @@ async def guest_permissions(token: str, body: PermissionsIn, request: Request, d
           f"guest#{part.id if part else 0}: {','.join(granted)}")
     await broadcast(s.id, {"type": "permissions", "granted_permissions": granted,
                            "guest_id": part.id if part else 0,
-                           "guest_name": part.name if part else s.guest_name})
-    return session_dict(s, None, db)
+                           "guest_name": part.name if part else s.guest_name}, only_key="owner")
+    return {**guest_session_dict(s, db.get(Owner, s.owner_id)), "granted_permissions": granted}
 
 @app.post("/api/guest/{token}/stop")
 async def guest_stop(token: str, request: Request, db: Session = Depends(get_db)):
@@ -940,7 +995,7 @@ async def guest_stop(token: str, request: Request, db: Session = Depends(get_db)
         audit(db, "guest_stopped_self", s.owner_id, s.id, f"guest#{part.id} {part.name}")
         await broadcast(s.id, {"type": "guest_left", "guest_id": part.id,
                                "guest_name": part.name, "by": "guest"},
-                        exclude_key=guest_key(part.id))
+                        only_key="owner")
     remaining = db.query(GuestParticipant).filter_by(session_id=s.id, status="active").count()
     _sync_session_granted(db, s)
     if remaining == 0:
@@ -968,7 +1023,7 @@ async def guest_location(token: str, body: LocationIn, request: Request, db: Ses
                         accuracy=body.accuracy)); db.commit()
     await broadcast(s.id, {"type": "location", "lat": body.lat, "lon": body.lon,
                            "accuracy": body.accuracy, "guest_id": part.id if part else 0,
-                           "guest_name": name or ""})
+                           "guest_name": name or ""}, only_key="owner")
     return {"ok": True}
 
 @app.post("/api/guest/{token}/contacts")
@@ -989,7 +1044,7 @@ async def guest_contacts(token: str, body: ContactsIn, request: Request, db: Ses
     db.commit()
     audit(db, "contacts_shared", s.owner_id, s.id, f"{saved} contacts by guest#{part.id if part else 0}")
     await broadcast(s.id, {"type": "contacts", "count": saved,
-                           "guest_id": part.id if part else 0, "guest_name": name or ""})
+                           "guest_id": part.id if part else 0, "guest_name": name or ""}, only_key="owner")
     return {"ok": True, "saved": saved}
 
 @app.post("/api/guest/{token}/files")
@@ -1036,13 +1091,42 @@ async def guest_upload(token: str, request: Request, file: UploadFile = File(...
     db.add(row); db.commit(); db.refresh(row)
     audit(db, "file_shared", s.owner_id, s.id, f"{safe} by guest#{part.id if part else 0}")
     await broadcast(s.id, {"type": "file", "id": row.id, "filename": safe, "size": len(data),
-                           "guest_id": part.id if part else 0, "guest_name": name or ""})
+                           "guest_id": part.id if part else 0, "guest_name": name or ""}, only_key="owner")
     return {"ok": True, "id": row.id, "filename": safe, "size": len(data)}
+
+# Short-lived single-use WS tickets: long-lived tokens never go in WS URLs
+# (URLs end up in proxy/server logs).
+_ws_tickets: dict[str, tuple] = {}
+def _make_ws_ticket(sid, role, pid=0):
+    ticket = new_token()
+    _ws_tickets[hash_token(ticket)] = (sid, role, int(pid or 0), time.time() + 120)
+    return ticket
+def _consume_ws_ticket(ticket, sid):
+    rec = _ws_tickets.pop(hash_token(ticket or ""), None)
+    if not rec or rec[0] != sid or rec[3] < time.time():
+        return None
+    return rec[1], rec[2]
+
+@app.post("/api/sessions/{sid}/ws-ticket")
+def owner_ws_ticket(sid: int, owner: Owner = Depends(current_owner), db: Session = Depends(get_db)):
+    s = session_or_404(db, sid)
+    if s.owner_id != owner.id: raise HTTPException(403, "Not your session")
+    return {"ticket": _make_ws_ticket(sid, "owner")}
+
+@app.post("/api/guest/{token}/ws-ticket")
+def guest_ws_ticket(token: str, request: Request, db: Session = Depends(get_db)):
+    rate_limit(request, "join", 30)
+    s = guest_session(db, token)
+    part = _participant(db, s, request)
+    if not part or part.status not in ("active", "waiting"):
+        raise HTTPException(401, "Guest session thik nai / Participant required")
+    return {"ticket": _make_ws_ticket(s.id, "guest", part.id)}
 
 # ---------- websocket signaling (owner <-> each guest, per-guest routing) ----------
 @app.websocket("/ws/{sid}")
-async def ws_signaling(websocket: WebSocket, sid: int, role: str, token: str,
-                       pid: str = "", ptok: str = ""):
+async def ws_signaling(websocket: WebSocket, sid: int, ticket: str = ""):
+    _auth = _consume_ws_ticket(ticket, sid)
+    role, pid = _auth if _auth else ("", 0)
     db = next(get_db())
     my_key = None
     guest_id, guest_name, guest_status = 0, "", "active"
@@ -1050,35 +1134,39 @@ async def ws_signaling(websocket: WebSocket, sid: int, role: str, token: str,
         s = db.get(LinkSession, sid)
         if not s or role not in ("owner", "guest"):
             await websocket.close(code=4404); return
+        if role == "owner" and s.status not in ("invited", "active"):
+            await websocket.close(code=4401); return
+        if role == "guest" and s.status != "active":
+            await websocket.close(code=4401); return
         if role == "owner":
-            if not owner_from_token(token, db) or owner_from_token(token, db).id != s.owner_id:
-                await websocket.close(code=4401); return
             my_key = "owner"
         else:
-            if hash_token(token) != s.guest_token_hash or s.status != "active":
-                await websocket.close(code=4401); return
-            part = None
-            try:
-                part = db.get(GuestParticipant, int(pid))
-            except (TypeError, ValueError):
-                part = None
-            if not part or part.session_id != sid or part.status not in ("active", "waiting") or \
-                    not ptok or not hmac.compare_digest(hash_token(ptok), part.token_hash):
+            part = db.get(GuestParticipant, int(pid))
+            if not part or part.session_id != sid or part.status not in ("active", "waiting"):
                 await websocket.close(code=4401); return
             guest_id, guest_name = part.id, part.name or ""
             guest_status = part.status
             my_key = guest_key(guest_id)
         await websocket.accept()
-        session_snapshot = session_dict(s, None, db)
+        session_snapshot = session_dict(s, None, db) if role == "owner" else guest_session_dict(s, db.get(Owner, s.owner_id))
         db.close()  # don't hold a DB transaction open for the socket's lifetime
         peers.setdefault(sid, {})[my_key] = (websocket, asyncio.get_running_loop())
         await websocket.send_json({"type": "status", "session": session_snapshot,
                                    "guest_id": guest_id})
-        await broadcast(sid, {"type": "peer_joined", "role": role,
-                              "guest_id": guest_id, "guest_name": guest_name},
-                        exclude_key=my_key)
+        if role == "guest":
+            await broadcast(sid, {"type": "peer_joined", "role": role,
+                                  "guest_id": guest_id, "guest_name": guest_name},
+                            only_key="owner")
+        else:
+            await broadcast(sid, {"type": "peer_joined", "role": role}, only_guests=True)
+        _msg_times: list[float] = []
         while True:
             raw = await websocket.receive_text()
+            _now_ts = time.time()
+            _msg_times = [x for x in _msg_times if _now_ts - x < 10]
+            _msg_times.append(_now_ts)
+            if len(_msg_times) > 120:  # flood guard: 120 msgs / 10s per socket
+                await websocket.close(code=4429); return
             if len(raw) > 2_500_000:  # cap chat_image/voice_note payloads
                 await websocket.close(code=4409); return
             try:
@@ -1162,7 +1250,7 @@ async def ws_signaling(websocket: WebSocket, sid: int, role: str, token: str,
                         else:
                             await broadcast(sid, {"type": "guest_left", "guest_id": guest_id,
                                                   "guest_name": guest_name, "by": "guest"},
-                                            exclude_key=my_key)
+                                            only_key="owner")
                     elif s2 and s2.status == "active":
                         db2.query(GuestParticipant).filter_by(
                             session_id=sid, status="active").update(
@@ -1183,7 +1271,10 @@ async def ws_signaling(websocket: WebSocket, sid: int, role: str, token: str,
             cur = peers.get(sid, {}).get(my_key)
             if cur and cur[0] is websocket:
                 peers[sid].pop(my_key, None)
-                await broadcast(sid, {"type": "peer_left", "role": role,
-                                      "guest_id": guest_id, "guest_name": guest_name},
-                                exclude_key=my_key)
+                if role == "guest":
+                    await broadcast(sid, {"type": "peer_left", "role": role,
+                                          "guest_id": guest_id, "guest_name": guest_name},
+                                    only_key="owner")
+                else:
+                    await broadcast(sid, {"type": "peer_left", "role": role}, only_guests=True)
         db.close()

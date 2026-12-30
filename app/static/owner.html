@@ -186,14 +186,14 @@ const PERMS=["camera","microphone","location","screen","files","contacts","devic
 function buildPerms(){const checked=new Set([...document.querySelectorAll("#permsBox input:checked")].map(x=>x.value));
 const first=!document.querySelector("#permsBox input");
 permsBox.innerHTML=PERMS.map(v=>`<label><input type="checkbox" value="${v}" ${(first?["camera","microphone","location","files"].includes(v):checked.has(v))?"checked":""}> ${t("perms")[v]}</label>`).join("")}
-let jwt=localStorage.getItem("camlink_jwt")||"",sid=null,ws=null,reconnectMs=1000,inviteUrl="";
+let jwt="",sid=null,ws=null,reconnectMs=1000,inviteUrl="";localStorage.removeItem("camlink_jwt");
 let recording=false,recMime="",wsGen=0,sessionEnded=false;
 const peers=new Map();        // guest key -> {pc,pendingIce,stream,name,tile,video,liveEl,guestIdRaw}
 const recorders=new Map();    // guest key -> MediaRecorder
 const notifiedGuests=new Set();
 let iceConfig={iceServers:[{urls:"stun:stun.l.google.com:19302"}]};
 const esc=x=>String(x??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-const H=()=>({Authorization:"Bearer "+jwt,"Content-Type":"application/json"});
+const H=()=>({"Content-Type":"application/json"}); // login = httpOnly cookie, JS cannot read it
 function initials(name,email){const s=(name||"").trim();
 if(s)return s.split(/\s+/).slice(0,2).map(w=>w[0]).join("").toUpperCase();
 return ((email||"?").trim()[0]||"?").toUpperCase()}
@@ -217,7 +217,7 @@ clearTimeout(timer);const d=await r.json().catch(()=>({}));
 if(r.status===401&&!path.startsWith("/api/auth/")){clearLogin();
 authMsg.textContent="Session expired / server restarted — আবার Register/Login করুন।"}
 if(!r.ok){const err=new Error(typeof d.detail==="string"?d.detail:(Array.isArray(d.detail)?d.detail.map(x=>x.msg).join(", "):"Error "+r.status));err.status=r.status;err.data=d;throw err}return d}
-function clearLogin(){jwt="";localStorage.removeItem("camlink_jwt");prefillAuth(); // email/name stay remembered for prefill
+function clearLogin(){jwt="";fetch("/api/auth/logout",{method:"POST"}).catch(()=>{});prefillAuth(); // email/name stay remembered for prefill
 authCard.hidden=false;otpCard.hidden=true;createCard.hidden=true;liveCard.hidden=true;statsCard.hidden=true;profileBox.hidden=true}
 function logout(){stopAllRecorders();resetPeers();clearLogin();authMsg.textContent="Logout হয়েছে। এখন অন্য email দিয়ে login/register করুন।";historyBox.textContent=t("loginFirst");auditBox.innerHTML=""}
 let authKind='login';function submitAuth(e){e.preventDefault();auth(authKind);return false}
@@ -239,7 +239,7 @@ async function verifyOtp(){const otp=otpInput.value.trim();
 if(!/^\d{6}$/.test(otp)){otpMsg.textContent="❌ ৬ সংখ্যার OTP দিন";return}
 otpBtn.disabled=true;otpMsg.textContent=t("loading");
 try{const d=await api("/api/auth/verify-otp",{method:"POST",body:JSON.stringify({email:otpEmail,otp})});
-jwt=d.token;localStorage.setItem("camlink_jwt",jwt);localStorage.setItem("camlink_email",d.email);
+jwt="1";localStorage.setItem("camlink_email",d.email);
 if(d.display_name)localStorage.setItem("camlink_name",d.display_name);
 otpCard.hidden=true;authMsg.textContent="✅ Email verify হয়েছে! "+t("loggedIn")+d.email;showApp()}
 catch(e){otpMsg.textContent="❌ "+e.message}finally{otpBtn.disabled=false}}
@@ -254,7 +254,8 @@ if(ownerPassword.value.length<8){authMsg.textContent="❌ "+t("passPh");return}
 regBtn.disabled=loginBtn.disabled=true;authMsg.textContent=t("loading");
 try{const d=await api("/api/auth/"+kind,{method:"POST",body:JSON.stringify({email,password:ownerPassword.value,display_name:ownerName.value.trim()})});
 if(d.otp_required){authMsg.textContent="📧 "+(d.message||"OTP পাঠানো হয়েছে");showOtp(d.email||email);return}
-jwt=d.token;localStorage.setItem("camlink_jwt",jwt);localStorage.setItem("camlink_email",d.email||email);localStorage.setItem("camlink_name",d.display_name||ownerName.value.trim());
+if(!d.token){authMsg.textContent=d.message||"Login korun / please login";return}
+jwt="1";localStorage.setItem("camlink_email",d.email||email);localStorage.setItem("camlink_name",d.display_name||ownerName.value.trim());
 otpCard.hidden=true;authMsg.textContent=t("loggedIn")+(d.email||email);showApp()}
 catch(e){authMsg.textContent="❌ "+e.message;
 if(e.data&&e.data.otp_required)showOtp(e.data.email||email,"আগে OTP দিয়ে verify করুন, না পাইলে আবার OTP পাঠান চাপুন।")}
@@ -408,7 +409,9 @@ stopAllRecorders();resetPeers();
 try{iceConfig=await api("/api/ice-servers")}catch(_){}
 if(gen!==wsGen)return;
 const proto=location.protocol==="https:"?"wss":"ws";
-ws=new WebSocket(`${proto}://${location.host}/ws/${sid}?role=owner&token=${encodeURIComponent(jwt)}`);
+let ticket="";try{ticket=(await api(`/api/sessions/${sid}/ws-ticket`,{method:"POST"})).ticket}catch(_){}
+if(gen!==wsGen)return;
+ws=new WebSocket(`${proto}://${location.host}/ws/${sid}?ticket=${encodeURIComponent(ticket)}`);
 ws.onopen=()=>{reconnectMs=1000;statusBox.textContent=t("connected");
 try{ws.send(JSON.stringify({type:"recording",on:recording}))}catch(_){}};
 ws.onmessage=async e=>{const m=JSON.parse(e.data);
@@ -502,11 +505,10 @@ ownerName.value=localStorage.getItem("camlink_name")||ownerName.value;updateProf
 ownerEmail.addEventListener("input",()=>localStorage.setItem("camlink_email",ownerEmail.value.trim().toLowerCase()));
 ownerName.addEventListener("input",()=>localStorage.setItem("camlink_name",ownerName.value.trim()));
 setLang(lang);prefillAuth();loadConfig();
-if(jwt){showApp(); // auto-restore: logged in immediately, no re-login
- api("/api/me").then(d=>{localStorage.setItem("camlink_email",d.email);
+api("/api/me").then(d=>{jwt="1";showApp();localStorage.setItem("camlink_email",d.email);
   if(d.display_name)localStorage.setItem("camlink_name",d.display_name);prefillAuth();
   whoBox.textContent=t("loggedIn")+d.email})
- .catch(e=>{if(e.status!==401)statusBox.textContent=t("netErr")+" (login save আছে, আবার চেষ্টা করুন)"})}
+ .catch(e=>{if(e.status!==401)statusBox.textContent=t("netErr")+" (login save আছে, আবার চেষ্টা করুন)"})
 
 // ---- v3 extras ----
 function setAccent(v){document.documentElement.dataset.accent=v;localStorage.setItem("camlink_accent",v)}

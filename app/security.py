@@ -1,6 +1,12 @@
 import base64, hashlib, hmac, json, os, secrets, time
 
-SECRET = os.environ.get("CAMLINK_SECRET", "dev-only-change-me-in-production-please")
+_env_secret = os.environ.get("CAMLINK_SECRET", "").strip()
+if len(_env_secret) >= 16:
+    SECRET = _env_secret
+elif os.environ.get("RENDER") or os.environ.get("DATABASE_URL", "").startswith(("postgres://", "postgresql://")):
+    raise RuntimeError("CAMLINK_SECRET env var (16+ chars) is required in production")
+else:  # local dev only: random per-process secret, logins die on restart
+    SECRET = secrets.token_urlsafe(32)
 
 def hash_password(pw: str) -> str:
     salt = secrets.token_bytes(16)
@@ -14,6 +20,10 @@ def verify_password(pw: str, stored: str) -> bool:
         return hmac.compare_digest(dk, base64.b64decode(dk_b64))
     except Exception:
         return False
+
+def hash_ip(ip: str) -> str:
+    """Salted (keyed) IP hash: a leaked DB cannot reverse IPs by brute force."""
+    return hmac.new(SECRET.encode(), f"ip:{ip}".encode(), hashlib.sha256).hexdigest()
 
 def hash_token(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()

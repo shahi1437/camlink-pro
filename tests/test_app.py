@@ -14,12 +14,22 @@ client = TestClient(app)
 
 def owner_headers(email="owner@gmail.com"):
     r = client.post("/api/auth/register", json={"email": email, "password": "password123", "display_name": "Shahidur"})
-    if r.status_code == 409:  # already verified earlier in the suite
+    if r.status_code == 409 or not r.json().get("token") and not r.json().get("otp_required"):
         r = client.post("/api/auth/login", json={"email": email, "password": "password123"})
     elif r.json().get("otp_required"):  # register -> OTP -> verify
         r = client.post("/api/auth/verify-otp", json={"email": email, "otp": r.json()["test_otp"]})
     assert r.status_code == 200, r.text
-    return {"Authorization": "Bearer " + r.json()["token"]}
+    headers = {"Authorization": "Bearer " + r.json()["token"]}
+    client.cookies.clear()  # tests use bearer; cookie jar would leak auth
+    return headers
+
+def ws_owner_url(h, sid):
+    ticket = client.post(f"/api/sessions/{sid}/ws-ticket", headers=h).json()["ticket"]
+    return f"/ws/{sid}?ticket={ticket}"
+
+def ws_guest_url(token, d, sid):
+    ticket = client.post(f"/api/guest/{token}/ws-ticket", headers=guest_headers(d)).json()["ticket"]
+    return f"/ws/{sid}?ticket={ticket}"
 
 def guest_headers(d):
     return {"X-Participant-Id": str(d["participant_id"]), "X-Participant-Token": d["participant_token"]}
@@ -70,7 +80,7 @@ def test_consent_flow_and_no_access_before_consent():
     assert r.status_code == 200, r.text
     d = r.json()
     assert d["status"] == "active" and "sms" not in d["granted_permissions"]
-    assert "evil" not in d["device_info"]
+    assert "device_info" not in d  # guest never sees device info
     # now location works with participant headers; invite token alone does not
     assert client.post(f"/api/guest/{token}/location", json={"lat": 23.8, "lon": 90.4}).status_code == 401
     assert client.post(f"/api/guest/{token}/location", headers=guest_headers(d), json={"lat": 23.8, "lon": 90.4}).status_code == 200
@@ -122,9 +132,9 @@ def test_websocket_signaling_and_stop():
     h = owner_headers("f@gmail.com"); s = make_session(h); token = s["guest_token"]
     d = client.post(f"/api/guest/{token}/consent", json={"granted_permissions": ["camera"]}).json()
     jwt = h["Authorization"].split()[1]
-    with client.websocket_connect(f"/ws/{s['id']}?role=owner&token={jwt}") as owner_ws:
+    with client.websocket_connect(ws_owner_url(h, s['id'])) as owner_ws:
         assert owner_ws.receive_json()["type"] == "status"
-        with client.websocket_connect(f"/ws/{s['id']}?role=guest&token={token}&pid={d['participant_id']}&ptok={d['participant_token']}") as guest_ws:
+        with client.websocket_connect(ws_guest_url(token, d, s['id'])) as guest_ws:
             assert guest_ws.receive_json()["type"] == "status"
             assert owner_ws.receive_json()["type"] == "peer_joined"
             guest_ws.send_json({"type": "offer", "sdp": {"type": "offer", "sdp": "x"}})
@@ -138,7 +148,7 @@ def test_websocket_signaling_and_stop():
 def test_websocket_rejects_bad_token():
     h = owner_headers("g@gmail.com"); s = make_session(h)
     try:
-        with client.websocket_connect(f"/ws/{s['id']}?role=guest&token=wrong") as ws:
+        with client.websocket_connect(f"/ws/{s['id']}?ticket=wrong") as ws:
             ws.receive_json()
         assert False, "should have closed"
     except Exception:
@@ -152,8 +162,7 @@ def test_v11_pages_have_new_features():
     guest = client.get("/join/abc").text
     for marker in ["switchCamera", "toggleTorch", "recording", "setLang", "chat"]:
         assert marker in guest, marker
-    assert client.get("/health").json()["version"] == "3.0.1"
-    assert client.get("/health").json()["otp_enabled"] is False
+    assert client.get("/health").json() == {"ok": True, "version": "3.0.2"}
 
 def test_default_expiry_is_10_minutes():
     from datetime import datetime
@@ -171,13 +180,13 @@ def test_default_expiry_is_10_minutes():
 def test_websocket_chat_and_recording_indicator_and_guest_joined():
     h = owner_headers("chat@gmail.com"); s = make_session(h); token = s["guest_token"]
     jwt = h["Authorization"].split()[1]
-    with client.websocket_connect(f"/ws/{s['id']}?role=owner&token={jwt}") as owner_ws:
+    with client.websocket_connect(ws_owner_url(h, s['id'])) as owner_ws:
         assert owner_ws.receive_json()["type"] == "status"
         # consent broadcasts status + guest_joined to the waiting owner
         d = client.post(f"/api/guest/{token}/consent", json={"guest_name": "Rahim", "granted_permissions": ["camera"]}).json()
         types = [owner_ws.receive_json()["type"] for _ in range(2)]
         assert "guest_joined" in types
-        with client.websocket_connect(f"/ws/{s['id']}?role=guest&token={token}&pid={d['participant_id']}&ptok={d['participant_token']}") as guest_ws:
+        with client.websocket_connect(ws_guest_url(token, d, s['id'])) as guest_ws:
             assert guest_ws.receive_json()["type"] == "status"
             assert owner_ws.receive_json()["type"] == "peer_joined"
             guest_ws.send_json({"type": "chat", "text": "  আসসালামু আলাইকুম  "})
@@ -220,7 +229,7 @@ def test_v112_id_conflicts_and_autoplay_and_expiry():
     client.post(f"/api/guest/{token}/consent", json={"granted_permissions": ["camera"]})
     db = SessionLocal(); row = db.get(LinkSession, s["id"])
     row.expires_at = now() - timedelta(minutes=1); db.commit(); db.close()
-    assert client.get(f"/api/guest/{token}").status_code == 200  # live session not killed
+    assert client.get(f"/api/guest/{token}").status_code == 410  # expiry ends live session too
     s2 = make_session(h)
     db = SessionLocal(); row = db.get(LinkSession, s2["id"])
     row.expires_at = now() - timedelta(minutes=1); db.commit(); db.close()
@@ -269,6 +278,7 @@ def test_admin_panel_auth_and_no_passwords():
     finally:
         os.environ.pop("ADMIN_KEY", None)
     # without ADMIN_KEY configured, panel API is disabled (503), not open
+    client.cookies.clear()
     assert client.get("/api/admin/overview", headers={"X-Admin-Key": "anything"}).status_code == 503
 
 
@@ -288,7 +298,8 @@ def test_admin_easy_owner_login():
     # ADMIN_EMAIL env overrides the default
     os.environ["ADMIN_EMAIL"] = "someoneelse@gmail.com"
     try:
-        assert client.get("/api/admin/overview", headers=other).status_code == 200
+        # unverified account with admin email is NOT admin (anti-squatting)
+        assert client.get("/api/admin/overview", headers=other).status_code == 403
         assert client.get("/api/admin/overview", headers=boss).status_code == 403
     finally:
         os.environ.pop("ADMIN_EMAIL", None)
@@ -318,7 +329,7 @@ def test_v122_login_admin_loading_fixes():
     h_case = owner_headers("Case@Gmail.com")  # register+OTP, email lower-cased
     assert client.get("/api/me", headers=h_case).json()["email"] == "case@gmail.com"
     r = client.post("/api/auth/register", json={"email": "CASE@gmail.com", "password": "password123"})
-    assert r.status_code == 409 and "Login" in r.json()["detail"]
+    assert r.status_code == 200 and "token" not in r.json()  # no enumeration
     r = client.post("/api/auth/login", json={"email": "case@gmail.com", "password": "wrongpass1"})
     assert r.status_code == 401 and "password" in r.json()["detail"]
     assert client.post("/api/auth/login", json={"email": "Case@Gmail.com", "password": "password123"}).status_code == 200
@@ -329,7 +340,8 @@ def test_v130_persistent_login():
     tok = make_jwt(7)
     payload = json.loads(base64.urlsafe_b64decode(tok.split(".")[1] + "=="))
     assert 29 * 86400 < payload["exp"] - time.time() <= 30 * 86400
-    # /api/me session check
+    # /api/me session check (clear cookie jar first)
+    client.cookies.clear()
     assert client.get("/api/me").status_code == 401
     h = owner_headers("persist@gmail.com")
     r = client.get("/api/me", headers=h)
@@ -348,11 +360,12 @@ def test_v130_persistent_login():
     for marker in ['rel="manifest"', "apple-mobile-web-app-capable",
                    'autocomplete="username"', 'autocomplete="current-password"',
                    "new-password", 'autocomplete="name"', "camlink_name",
-                   "prefillAuth", 'api("/api/me")', "showApp(); // auto-restore",
+                   "prefillAuth", 'api("/api/me")', "jwt=\"1\";showApp()",
                    "ONLY a confirmed 401 clears"]:
         assert marker in owner, marker
     # clearLogin must not erase remembered email/name
-    assert 'clearLogin(){jwt="";localStorage.removeItem("camlink_jwt");prefillAuth()' in owner
+    assert 'clearLogin(){jwt="";fetch("/api/auth/logout"' in owner
+    assert 'localStorage.setItem("camlink_jwt"' not in owner  # token never in JS storage
     # admin: manifest + network/5xx keep saved login with retry
     admin = client.get("/admin").text
     assert 'rel="manifest"' in admin and "Login save আছে" in admin
@@ -430,8 +443,8 @@ def _otp_flow_body():
     assert r.status_code == 200 and r.json()["token"], r.text
     assert client.post("/api/auth/login", json={"email": email, "password": "password123"}).status_code == 200
     # verify again / resend after verified -> 409
-    assert client.post("/api/auth/verify-otp", json={"email": email, "otp": otp}).status_code == 409
-    assert client.post("/api/auth/resend-otp", json={"email": email}).status_code == 409
+    assert client.post("/api/auth/verify-otp", json={"email": email, "otp": otp}).status_code == 400
+    assert client.post("/api/auth/resend-otp", json={"email": email}).status_code == 200
     # UI: OTP step present, simple Bangla
     owner = client.get("/").text
     for marker in ["otpCard", "otpInput", "verifyOtp", "resendOtp", "one-time-code", "OTP"]:
@@ -570,7 +583,7 @@ def test_v141_admin_mail_diagnostic_no_secrets(monkeypatch):
     assert r.status_code == 200, r.text
     d = r.json()
     assert d["mail_provider"] == "resend" and d["mail_configured"] is True
-    assert d["version"] == "3.0.1" and d["otp_enabled"] is False
+    assert d["version"] == "3.0.2" and d["otp_enabled"] is False
     assert "re_do-not-leak" not in r.text
 
 
@@ -588,9 +601,10 @@ def test_v150_simple_default_no_otp():
         assert d["token"] and d["otp_required"] is False and "test_otp" not in d
         h = {"Authorization": "Bearer " + d["token"]}
         assert client.get("/api/me", headers=h).status_code == 200
-        # duplicate register -> 409 login hint; login direct
-        assert client.post("/api/auth/register", json={
-            "email": "simple150@gmail.com", "password": "password123"}).status_code == 409
+        # duplicate register -> generic, no enumeration; login direct
+        dup = client.post("/api/auth/register", json={
+            "email": "simple150@gmail.com", "password": "password123"})
+        assert dup.status_code == 200 and "token" not in dup.json()
         r = client.post("/api/auth/login", json={"email": "simple150@gmail.com", "password": "password123"})
         assert r.status_code == 200 and r.json()["token"] and r.json()["otp_required"] is False
         # fake/disposable email still blocked
@@ -610,7 +624,8 @@ def test_v150_simple_default_no_otp():
         r = client.post("/api/auth/login", json={"email": "stuck150@gmail.com", "password": "password123"})
         assert r.status_code == 200 and r.json()["token"], r.text
         db = SessionLocal()
-        assert db.query(Owner).filter_by(email="stuck150@gmail.com").first().email_verified
+        # login works but does not fake-verify the inbox
+        assert not db.query(Owner).filter_by(email="stuck150@gmail.com").first().email_verified
         db.close()
         # UI: OTP card hidden by default, shown only on otp_required
         owner = client.get("/").text
@@ -734,19 +749,17 @@ def test_v200_multi_guest_websocket_routing():
         d = client.post(f"/api/guest/{token}/consent",
                         json={"guest_name": name, "granted_permissions": ["camera"]}).json()
         pids.append(d)
-    with client.websocket_connect(f"/ws/{s['id']}?role=owner&token={jwt}") as owner_ws:
+    with client.websocket_connect(ws_owner_url(h, s['id'])) as owner_ws:
         assert owner_ws.receive_json()["type"] == "status"
-        urls = [f"/ws/{s['id']}?role=guest&token={token}&pid={p['participant_id']}&ptok={p['participant_token']}"
-                for p in pids]
+        urls = [ws_guest_url(token, p, s['id']) for p in pids]
         with client.websocket_connect(urls[0]) as g1, client.websocket_connect(urls[1]) as g2:
             assert g1.receive_json()["type"] == "status"
             m = owner_ws.receive_json()
             assert m["type"] == "peer_joined" and m["guest_id"] == pids[0]["participant_id"]
             assert g2.receive_json()["type"] == "status"
-            # owner sees g2 join; g1 also gets peer_joined broadcast
-            seen = [owner_ws.receive_json(), g1.receive_json()]
-            assert any(x["type"] == "peer_joined" and x["guest_id"] == pids[1]["participant_id"]
-                       for x in seen)
+            # owner sees g2 join; other guests do NOT (privacy)
+            m = owner_ws.receive_json()
+            assert m["type"] == "peer_joined" and m["guest_id"] == pids[1]["participant_id"]
             # each guest offer is stamped with its own guest_id
             g1.send_json({"type": "offer", "sdp": {"type": "offer", "sdp": "a"}})
             m = owner_ws.receive_json()
@@ -793,10 +806,9 @@ def test_v200_stats_config_health_og_pwa():
     assert d["permission_counts"].get("camera", 0) >= 1
     assert client.get("/api/stats").status_code == 401
     health = client.get("/health").json()
-    assert health["version"] == "3.0.1" and health["db"] == "sqlite"
-    assert health["max_guests"] == 3 and "turn_configured" in health
+    assert health == {"ok": True, "version": "3.0.2"}
     cfg = client.get("/api/config").json()
-    assert cfg["max_guests"] == 3 and cfg["db"] == "sqlite"
+    assert cfg["max_guests"] == 3 and "db" not in cfg
     # OG invite preview carries owner + title, no token leak beyond the URL itself
     page = client.get(f"/join/{s['guest_token']}").text
     assert "og:title" in page and "Shahidur" in page and "og.svg" in page
@@ -877,3 +889,65 @@ def test_v301_security_fixes():
     # QR for other url rejected
     assert client.get(f"/api/sessions/{s2['id']}/qr.svg", headers=h,
                       params={"url": "https://evil.example.com/join/abc"}).status_code == 422
+
+def test_v302_second_audit_fixes(monkeypatch):
+    from app.ratelimit import _hits; _hits.clear()
+    # health minimal, CSP nonce (no script unsafe-inline)
+    assert set(client.get("/health").json()) == {"ok", "version"}
+    csp = client.get("/").headers["content-security-policy"]
+    assert "script-src 'self' 'nonce-" in csp and "script-src 'self' 'unsafe-inline'" not in csp
+    # login sets httpOnly cookie; cookie alone authenticates /api/me
+    client.cookies.clear()
+    r = client.post("/api/auth/login", json={"email": "persist@gmail.com", "password": "password123"})
+    assert "httponly" in r.headers.get("set-cookie", "").lower()
+    assert client.get("/api/me").status_code == 200
+    client.post("/api/auth/logout"); client.cookies.clear()
+    # enumeration: unknown vs known register/verify/resend look alike
+    known = client.post("/api/auth/register", json={"email": "persist@gmail.com", "password": "password123"})
+    assert known.status_code == 200 and "token" not in known.json()
+    assert client.post("/api/auth/verify-otp", json={"email": "nobody999@gmail.com", "otp": "123456"}).status_code in (400, 409)
+    # admin-email squatting blocked when OTP off + no mail setup
+    monkeypatch.setenv("ADMIN_EMAIL", "boss302@gmail.com")
+    monkeypatch.delenv("RESEND_API_KEY", raising=False)
+    monkeypatch.delenv("BREVO_API_KEY", raising=False)
+    r = client.post("/api/auth/register", json={"email": "boss302@gmail.com", "password": "password123"})
+    # OTP verification forced for admin email: no token until inbox proof
+    assert r.json().get("otp_required") is True and not r.json().get("token")
+    assert client.post("/api/auth/login", json={"email": "boss302@gmail.com", "password": "password123"}).status_code == 403
+    monkeypatch.delenv("ADMIN_EMAIL", raising=False)
+    # QR canonical host: evil host with real token -> QR encodes our host only
+    h = owner_headers("sec302@gmail.com"); s = make_session(h); token = s["guest_token"]
+    r = client.get(f"/api/sessions/{s['id']}/qr.svg", headers=h,
+                   params={"url": f"https://evil.example.com/join/{token}"})
+    assert r.status_code == 200  # canonicalized, evil host never encoded
+    # join page token escaped in OG url
+    page = client.get('/join/x"><script>alert(1)</script>').text
+    assert '"><script>alert(1)' not in page
+    # waiting guest gets no TURN; consent response leaks no other guests/device
+    r = client.post("/api/sessions", headers=h, json={"permissions": ["camera", "location"], "waiting_room": True})
+    s2 = r.json(); t2 = s2["guest_token"]
+    d = client.post(f"/api/guest/{t2}/consent", json={"guest_name": "W", "granted_permissions": ["camera", "location"]}).json()
+    assert "guests" not in d and "device_info" not in d
+    gh = {**guest_headers(d), "X-Guest-Token": t2}
+    assert client.get("/api/ice-servers", headers=gh).status_code == 401
+    # WS needs ticket, long-lived token in URL rejected; ticket single-use
+    ticket = client.post(f"/api/sessions/{s['id']}/ws-ticket", headers=h).json()["ticket"]
+    d2 = client.post(f"/api/guest/{token}/consent", json={"granted_permissions": ["camera"]}).json()
+    with client.websocket_connect(f"/ws/{s['id']}?ticket={ticket}") as ws:
+        assert ws.receive_json()["type"] == "status"
+    try:
+        with client.websocket_connect(f"/ws/{s['id']}?ticket={ticket}") as ws:
+            ws.receive_json()
+        assert False, "ticket reuse must fail"
+    except Exception:
+        pass
+    # audit log stores hashed IP, never plain
+    from app.main import SessionLocal
+    from app.models import AuditLog
+    db = SessionLocal()
+    ips = [row.ip for row in db.query(AuditLog).all() if row.ip]
+    db.close()
+    assert ips and all(len(x) == 64 for x in ips)
+    # pinned dependencies
+    req = open("requirements.txt").read()
+    assert ">=" not in req and "fastapi==" in req
