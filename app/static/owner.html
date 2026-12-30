@@ -112,16 +112,20 @@ perms.innerHTML=PERMS.map(v=>`<label><input type="checkbox" value="${v}" ${(firs
 let jwt=localStorage.getItem("camlink_jwt")||"",sid=null,ws=null,pc=null,reconnectMs=1000,inviteUrl="";
 let recorder=null,recChunks=[],notifiedFor=null;
 const H=()=>({Authorization:"Bearer "+jwt,"Content-Type":"application/json"});
-async function api(path,opt={}){const r=await fetch(path,{...opt,headers:{...H(),...(opt.headers||{})}});const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.detail||r.status);return d}
+async function api(path,opt={}){const r=await fetch(path,{...opt,headers:{...H(),...(opt.headers||{})}});const d=await r.json().catch(()=>({}));
+if(r.status===401&&!path.startsWith("/api/auth/")){jwt="";localStorage.removeItem("camlink_jwt");
+authCard.hidden=false;createCard.hidden=true;liveCard.hidden=true;
+authMsg.textContent="Session expired / server restarted — please register/login again. আবার Register/Login করুন।"}
+if(!r.ok)throw new Error(typeof d.detail==="string"?d.detail:r.status);return d}
 async function auth(kind){try{const d=await api("/api/auth/"+kind,{method:"POST",body:JSON.stringify({email:email.value,password:password.value,display_name:name.value})});
 jwt=d.token;localStorage.setItem("camlink_jwt",jwt);showApp()}catch(e){authMsg.textContent=e.message}}
 function showApp(){authCard.hidden=true;createCard.hidden=false;liveCard.hidden=false;loadSessions();loadAudit()}
-async function createSession(){const permissions=[...document.querySelectorAll("#perms input:checked")].map(x=>x.value);
+async function createSession(){try{const permissions=[...document.querySelectorAll("#perms input:checked")].map(x=>x.value);
 const d=await api("/api/sessions",{method:"POST",body:JSON.stringify({title:title.value,permissions,expiry_minutes:+expiry.value})});
 sid=d.id;inviteUrl=d.invite_url;notifiedFor=null;
 invite.innerHTML=`${t("inviteLabel")}<br><a href="${d.invite_url}">${d.invite_url}</a><br><button class="ghost" onclick="copyInvite()">${t("copy")}</button>`;
 fetch(`/api/sessions/${sid}/qr.svg?url=${encodeURIComponent(d.invite_url)}`,{headers:H()}).then(r=>r.blob()).then(b=>{qr.src=URL.createObjectURL(b);qr.hidden=false});
-connectWs();loadSessions()}
+connectWs();loadSessions()}catch(e){invite.textContent='❌ '+e.message}}
 async function copyInvite(){try{await navigator.clipboard.writeText(inviteUrl);invite.insertAdjacentHTML("beforeend"," "+t("copied"))}catch(_){}}
 async function enableNotifications(){if(!("Notification" in window)){status.textContent=t("notifDenied");return}
 const p=await Notification.requestPermission();
@@ -159,15 +163,16 @@ try{ws?.send(JSON.stringify({type:"recording",on:false}))}catch(_){}};
 recorder.start(1000);recBadge.hidden=false;recBtn.textContent=t("stopRecord");
 // guest sees a REC indicator too — recording is never hidden
 try{ws?.send(JSON.stringify({type:"recording",on:true}))}catch(_){}}
-async function connectWs(){if(!sid)return;const ice=await api("/api/ice-servers");
+let pendingIce=[];
+async function connectWs(){if(!sid)return;pendingIce=[];try{pc?.close()}catch(_){}const ice=await api("/api/ice-servers");
 pc=new RTCPeerConnection(ice);pc.ontrack=e=>{remote.srcObject=e.streams[0];liveBadge.hidden=false};
 pc.onicecandidate=e=>{if(e.candidate)ws?.send(JSON.stringify({type:"ice",candidate:e.candidate}))};
 const proto=location.protocol==="https:"?"wss":"ws";
 ws=new WebSocket(`${proto}://${location.host}/ws/${sid}?role=owner&token=${jwt}`);
 ws.onopen=()=>{reconnectMs=1000;status.textContent=t("connected")};
 ws.onmessage=async e=>{const m=JSON.parse(e.data);
- if(m.type==="offer"){await pc.setRemoteDescription(m.sdp);const a=await pc.createAnswer();await pc.setLocalDescription(a);ws.send(JSON.stringify({type:"answer",sdp:a}))}
- if(m.type==="ice"&&m.candidate)try{await pc.addIceCandidate(m.candidate)}catch(_){}
+ if(m.type==="offer"){await pc.setRemoteDescription(m.sdp);for(const c of pendingIce)try{await pc.addIceCandidate(c)}catch(_){}pendingIce=[];const a=await pc.createAnswer();await pc.setLocalDescription(a);ws.send(JSON.stringify({type:"answer",sdp:a}))}
+ if(m.type==="ice"&&m.candidate){if(pc.remoteDescription)try{await pc.addIceCandidate(m.candidate)}catch(_){}else pendingIce.push(m.candidate)}
  if(m.type==="guest_joined")notifyGuestJoined(m.guest_name);
  if(m.type==="peer_joined"&&m.role==="guest")notifyGuestJoined("");
  if(m.type==="chat")addChat(m.text,false);
@@ -179,7 +184,7 @@ ws.onmessage=async e=>{const m=JSON.parse(e.data);
  if(m.type==="stopped"){if(recorder)recorder.stop();status.textContent=t("stoppedBy")+" ("+m.by+")";liveBadge.hidden=true;remote.srcObject=null;loadSessions()}};
 ws.onclose=()=>{if(sid&&!liveCard.hidden){status.textContent=t("connLost");setTimeout(connectWs,reconnectMs);reconnectMs=Math.min(reconnectMs*2,15000)}}}
 async function stopSession(){if(!sid)return;if(recorder)recorder.stop();await api(`/api/sessions/${sid}/stop`,{method:"POST"});liveBadge.hidden=true;remote.srcObject=null;loadSessions()}
-async function loadSessions(){if(!jwt){history.textContent=t("loginFirst");return}const rows=await api("/api/sessions");
+async function loadSessions(){if(!jwt){history.textContent=t("loginFirst");return}let rows;try{rows=await api("/api/sessions")}catch(e){history.textContent='❌ '+e.message;return}
 history.innerHTML=rows.map(s=>`<div class="hist">#${s.id} ${s.title} — <b>${s.status}</b> | guest: ${s.guest_name||"-"} | allowed: ${s.granted_permissions.join(",")||"-"} | expires ${s.expires_at}<br>
  <button class="ghost" onclick="watch(${s.id})">Watch</button><button class="red" onclick="revoke(${s.id})">Revoke</button>
  <button class="ghost" onclick="details(${s.id})">Files/Contacts/Location</button></div>`).join("")||t("noSession")}
@@ -192,7 +197,7 @@ shared.innerHTML="Files: "+d.files.map(f=>`<a href="#" onclick="dl(${id},${f.id}
 if(d.locations.length)showLocation(d.locations[0].lat,d.locations[0].lon)}
 async function dl(s2,fid,nm){const r=await fetch(`/api/sessions/${s2}/files/${fid}`,{headers:H()});const b=await r.blob();
 const a=document.createElement("a");a.href=URL.createObjectURL(b);a.download=nm;a.click()}
-async function loadAudit(){if(!jwt)return;const rows=await api("/api/audit");
+async function loadAudit(){if(!jwt)return;let rows;try{rows=await api("/api/audit")}catch(_){return}
 audit.innerHTML=rows.slice(0,30).map(r=>`<small>${r.at} — ${r.event} ${r.detail||""}</small>`).join("<br>")}
-setLang(lang);if(jwt)showApp();else history.textContent=t("loginFirst");
+setLang(lang);if(jwt){api("/api/sessions").then(()=>showApp()).catch(()=>{history.textContent=t("loginFirst")})}else history.textContent=t("loginFirst");
 </script></body></html>

@@ -17,7 +17,7 @@ from .models import Owner, LinkSession, SharedFile, SharedContact, LocationPing,
 from .security import hash_password, verify_password, hash_token, new_token, make_jwt, verify_jwt
 from .ratelimit import rate_limit
 
-VERSION = "1.1.0"
+VERSION = "1.1.1"
 BASE_DIR = Path(__file__).resolve().parent.parent
 UPLOAD_DIR = Path(os.environ.get("UPLOAD_DIR", BASE_DIR / "uploads"))
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)

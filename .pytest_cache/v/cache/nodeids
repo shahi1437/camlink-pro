@@ -1,0 +1,16 @@
+[
+  "tests/test_app.py::test_consent_flow_and_no_access_before_consent",
+  "tests/test_app.py::test_default_expiry_is_10_minutes",
+  "tests/test_app.py::test_file_contacts_and_owner_download",
+  "tests/test_app.py::test_health_and_pages",
+  "tests/test_app.py::test_password_and_jwt_and_token_hash",
+  "tests/test_app.py::test_permission_toggle_and_guest_stop_instant",
+  "tests/test_app.py::test_register_login_wrong_password",
+  "tests/test_app.py::test_revoke_history_audit_qr_ice",
+  "tests/test_app.py::test_session_requires_auth_and_valid_perms",
+  "tests/test_app.py::test_stale_login_and_reoffer_fixes",
+  "tests/test_app.py::test_v11_pages_have_new_features",
+  "tests/test_app.py::test_websocket_chat_and_recording_indicator_and_guest_joined",
+  "tests/test_app.py::test_websocket_rejects_bad_token",
+  "tests/test_app.py::test_websocket_signaling_and_stop"
+]

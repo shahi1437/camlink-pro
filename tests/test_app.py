@@ -141,7 +141,7 @@ def test_v11_pages_have_new_features():
     guest = client.get("/join/abc").text
     for marker in ["switchCamera", "toggleTorch", "recording", "setLang", "chat"]:
         assert marker in guest, marker
-    assert client.get("/health").json()["version"] == "1.1.0"
+    assert client.get("/health").json()["version"] == "1.1.1"
 
 def test_default_expiry_is_10_minutes():
     from datetime import datetime
@@ -183,3 +183,10 @@ def test_websocket_chat_and_recording_indicator_and_guest_joined():
             guest_ws.send_json({"type": "chat", "text": "after"})
             m = owner_ws.receive_json()
             assert m["type"] == "chat" and m["text"] == "after"
+
+def test_stale_login_and_reoffer_fixes():
+    owner = client.get("/").text
+    assert "camlink_jwt" in owner and "Session expired" in owner
+    assert "pendingIce" in owner
+    guest = client.get("/join/whatever").text
+    assert "peer_joined" in guest and "pendingIce" in guest

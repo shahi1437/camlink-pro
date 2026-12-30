@@ -1,4 +1,4 @@
-# CamLink Pro v1.1.0
+# CamLink Pro v1.1.1
 
 Consent-first invite-link sharing: owner একটা link/QR পাঠায়, guest (Android Chrome / iPhone Safari)
 নিজে দেখে Allow করলেই শুধু camera, microphone, location, screen, বেছে দেওয়া file/contact share হয়।
