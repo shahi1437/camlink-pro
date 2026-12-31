@@ -94,6 +94,17 @@ class LocationPing(Base):
     lat = Column(Float); lon = Column(Float); accuracy = Column(Float, nullable=True)
     created_at = Column(DateTime(timezone=True), default=now)
 
+class StrangerReport(Base):
+    """Stranger-mode moderation report. IPs hashed only; message snapshot
+    is the last <=10 messages of the reported chat (moderation only)."""
+    __tablename__ = "stranger_reports"
+    id = Column(Integer, primary_key=True)
+    reason = Column(String(30), default="other")
+    reporter_ip_hash = Column(String(128), default="")
+    partner_ip_hash = Column(String(128), default="")
+    messages_json = Column(Text, default="[]")
+    created_at = Column(DateTime(timezone=True), default=now)
+
 class AuditLog(Base):
     __tablename__ = "audit_logs"
     id = Column(Integer, primary_key=True)

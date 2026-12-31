@@ -1,8 +1,29 @@
-# CamLink Pro v2.0.0
+# CamLink Pro v3.1.0
 
 Consent-first invite-link sharing: owner একটা link/QR পাঠায়, guest (Android Chrome / iPhone Safari)
 নিজে দেখে Allow করলেই শুধু camera, microphone, location, screen, বেছে দেওয়া file/contact share হয়।
 Guest যেকোনো সময় বড় লাল বাটনে সব বন্ধ করতে পারে। গোপনে কিছুই চালু হয় না।
+
+## v3.1.0 — Stranger mode + premium clean design
+- **Stranger chat** (`/stranger`, home page থেকেও): Two Strangers BD-র মতো
+  anonymous random text chat, **account লাগে না**। Landing-এ "Start chatting",
+  **১৮+ confirm** বাধ্যতামূলক, **🇧🇩 শুধু বাংলাদেশ / 🌍 সারা বিশ্ব** choice
+  (CDN country header থাকলে সেটা দিয়ে partner-এর দেশ দেখায়; Render-এ header
+  না থাকলে user-এর choice-ই match ঠিক করে), optional **interests** (সর্বোচ্চ ৬টা,
+  মিল থাকলে আগে match), **Next / End**, typing indicator, online count।
+- **Safety**: phone/email/link/social-handle **server-side filter** — পাঠানোই যায় না
+  (বাংলা সংখ্যাও ধরে)। **Report** (শেষ ≤১০ মেসেজের snapshot moderation-এর জন্য
+  `stranger_reports` table-এ, IP hash only) + **Block** (ওই জুটি আর কখনো match হবে না)।
+- **Video শুধু দুইজনেই "Allow camera" চাপলে**: একজনের Allow-তে চালু হয় না,
+  signaling-ও server আটকে রাখে; দুই পাশে **● LIVE**, যেকোনো একজন instantly বন্ধ
+  করতে পারে, stranger mode-এ **recording নেই**। TURN/STUN config শুধু দুইজনের
+  consent-এর মুহূর্তে দেওয়া হয়।
+- **Premium clean design system** (`app.css`): Hind Siliguri/Inter font stack
+  (external dependency নেই, CSP self-only), deep slate + teal palette, professional
+  form (label, hint, focus ring, full-width actions), clean card/button/spacing —
+  owner, guest, admin, reset, stranger সব page-এ একই system, dark/light দুটোই।
+- Existing owner/guest invite system অপরিবর্তিত। Admin overview-তে stranger
+  online/waiting/chatting + report count।
 
 ## যা যা আছে / Features
 - FastAPI backend, PostgreSQL (SQLAlchemy) — local test-এ SQLite fallback

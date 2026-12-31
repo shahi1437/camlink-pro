@@ -28,6 +28,12 @@
   "tests/test_app.py::test_v200_turn_env_and_redesign_markers",
   "tests/test_app.py::test_v301_security_fixes",
   "tests/test_app.py::test_v302_second_audit_fixes",
+  "tests/test_app.py::test_v310_contact_filter_unit",
+  "tests/test_app.py::test_v310_stranger_bd_scope_and_interests",
+  "tests/test_app.py::test_v310_stranger_match_chat_filter_next_end",
+  "tests/test_app.py::test_v310_stranger_page_age_and_stats",
+  "tests/test_app.py::test_v310_stranger_report_block_no_rematch",
+  "tests/test_app.py::test_v310_stranger_video_both_consent_gate",
   "tests/test_app.py::test_websocket_chat_and_recording_indicator_and_guest_joined",
   "tests/test_app.py::test_websocket_rejects_bad_token",
   "tests/test_app.py::test_websocket_signaling_and_stop"

@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 
 from .db import Base, engine, get_db, SessionLocal, db_type
 from .models import (Owner, LinkSession, SharedFile, SharedContact, LocationPing,
-                     AuditLog, GuestParticipant, now)
+                     AuditLog, GuestParticipant, StrangerReport, now)
 from .security import (hash_password, verify_password, hash_token, hash_ip, new_token,
                        make_jwt, verify_jwt, verify_jwt_full, JWT_DAYS,
                        new_otp, hash_otp, verify_otp)
@@ -25,7 +25,7 @@ from .mailer import (mail_configured, mail_provider, send_otp_email,
 log = logging.getLogger(__name__)
 from .ratelimit import rate_limit, rate_limit_key, client_ip_from
 
-VERSION = "3.0.2"
+VERSION = "3.1.0"
 MAX_GUESTS = 3  # one invite link, up to 3 consented guests at once
 
 def otp_enabled() -> bool:
@@ -104,6 +104,8 @@ async def security_headers(request, call_next):
         resp.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
     return resp
 app.mount("/static", StaticFiles(directory=Path(__file__).parent / "static"), name="static")
+from .stranger import router as _stranger_router, stranger_stats
+app.include_router(_stranger_router)  # v3.1.0 anonymous stranger chat (/stranger)
 
 # live websocket peers: session_id -> {peer_key: (websocket, loop)}
 # peer_key is "owner" or "guest:<participant_id>" (multi-guest, max 3).
@@ -844,6 +846,8 @@ def admin_overview(_admin=Depends(require_admin), db: Session = Depends(get_db))
         "turn_configured": turn_configured(),
         "max_guests": MAX_GUESTS,
         "total_guests": db.query(GuestParticipant).count(),
+        "stranger": {**stranger_stats(),
+                     "reports": db.query(StrangerReport).count()},
         "mail_provider": mail_provider(),
         "mail_configured": mail_configured(),
         "total_users": len(owners),

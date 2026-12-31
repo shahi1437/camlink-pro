@@ -23,8 +23,10 @@
 <div class="card" id="resetCard"><h2>🔑 Password Reset</h2>
 <p><small>কমপক্ষে ৮ অক্ষরের নতুন password দিন। আগের password আর কাজ করবে না।</small></p>
 <form id="resetForm" method="post" action="/api/auth/reset-password" onsubmit="return submitReset(event)">
+<div class="field"><label for="newPassword">নতুন password</label>
 <input id="newPassword" name="password" type="password" autocomplete="new-password" placeholder="নতুন password (কমপক্ষে ৮ অক্ষর)">
-<input id="confirmPassword" type="password" autocomplete="new-password" placeholder="আবার একই password লিখুন">
+</div><div class="field"><label for="confirmPassword">আবার লিখুন</label>
+<input id="confirmPassword" type="password" autocomplete="new-password" placeholder="আবার একই password লিখুন"></div>
 <button id="resetBtn" class="full-btn" type="submit">✅ নতুন password বসান</button>
 </form>
 <p id="resetMsg"></p>

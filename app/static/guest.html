@@ -29,8 +29,9 @@
 <div class="card" id="consentCard"><h2 data-i18n="readFirst"></h2>
 <div class="owner-row"><div class="avatar" id="ownerAvatar">?</div><p id="who"></p></div>
 <p data-i18n="consentText"></p>
-<input type="text" id="guestName" autocomplete="name" data-i18n-ph="namePh">
-<input type="password" id="linkPassword" placeholder="Link password (jodi thake)" hidden>
+<div class="field"><label for="guestName">আপনার নাম / Your name</label>
+<input type="text" id="guestName" autocomplete="name" data-i18n-ph="namePh"></div>
+<div class="field"><input type="password" id="linkPassword" placeholder="Link password (যদি থাকে)" hidden></div>
 <button class="ghost full-btn" onclick="voiceGuide()">🔊 Banglay shune nao</button>
 <p><small>App install lagbe na — link khullei hobe, Allow chaplei live.</small></p><div id="permList"></div>
 <button id="allowBtn" onclick="allow()" data-i18n="allow" disabled></button>

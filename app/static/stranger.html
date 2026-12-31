@@ -1,0 +1,235 @@
+<!doctype html><html lang="bn"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0b1026">
+<meta property="og:title" content="CamLink Stranger — অচেনা বন্ধুর সাথে আড্ডা">
+<meta property="og:description" content="Account ছাড়াই অচেনা মানুষের সাথে anonymous chat। Video শুধু দুইজনেই Allow করলে।">
+<meta property="og:image" content="/static/og.svg">
+<meta property="og:type" content="website">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/app.css">
+<script>try{document.documentElement.dataset.theme=localStorage.getItem("camlink_theme")||"dark"}catch(e){document.documentElement.dataset.theme="dark"}</script>
+<title>CamLink Stranger — অচেনা বন্ধু</title>
+</head><body><main class="narrow">
+<header><div class="logo">👋</div><div><h1>CamLink Stranger</h1>
+<p class="sub">অচেনা বন্ধুর সাথে আড্ডা — account লাগবে না</p></div>
+<div class="spacer"></div>
+<button class="ghost theme-btn" onclick="toggleTheme()" aria-label="Theme">☀️</button>
+<a href="/"><button class="ghost">📹 CamLink</button></a></header>
+
+<section id="landing">
+<div class="hero">
+<div class="big-emoji">💬</div>
+<h1>কার সাথে আড্ডা হবে,<br>কেউ জানে না!</h1>
+<p class="sub">একটা বাটন চাপলেই online থাকা একজন অচেনা মানুষের সাথে<br>
+anonymous text chat শুরু। নাম, ছবি, account — কিছুই লাগবে না।</p>
+<p><span class="online-dot"></span> <b id="onlineCount">…</b> জন এখন online</p>
+</div>
+
+<div class="card">
+<h2>কার সাথে কথা বলতে চান?</h2>
+<div class="scope-row">
+<button class="scope-btn sel" id="scopeBd" onclick="setScope('bd')">🇧🇩 শুধু বাংলাদেশ</button>
+<button class="scope-btn" id="scopeWorld" onclick="setScope('world')">🌍 সারা বিশ্ব</button>
+</div>
+<h3>পছন্দের বিষয় (optional, সর্বোচ্চ ৬টা)</h3>
+<div class="chips" id="interestChips"></div>
+<label class="perm-item"><input type="checkbox" id="ageCheck">
+<span>আমার বয়স <b>১৮ বছর বা তার বেশি</b>, আর আমি নিয়ম মেনে চলবো</span></label>
+<button class="big-btn green" id="startBtn" onclick="startChat()">▶️ Start chatting — আড্ডা শুরু</button>
+<p id="landingMsg"></p>
+<details><summary>নিরাপত্তার নিয়ম</summary><div class="help-body">
+<ul>
+<li>নিজের নাম, নম্বর, email, ঠিকানা কাউকে দেবেন না — system নিজেই নম্বর/link আটকে দেয়।</li>
+<li>খারাপ আচরণ করলে <b>Report</b> আর <b>Block</b> করুন, Block করলে ওই মানুষটার সাথে আর match হবে না।</li>
+<li>Video <b>শুধু দুইজনেই Allow camera চাপলে</b> চালু হবে, screen-এ ● LIVE দেখা যাবে,
+যেকোনো সময় বন্ধ করা যাবে। Stranger mode-এ <b>recording হয় না</b>।</li>
+<li>ভালো না লাগলে <b>Next</b> চাপলেই নতুন মানুষ।</li>
+</ul></div></details>
+</div>
+</section>
+
+<section id="chatCard" class="card" hidden>
+<div class="head-row">
+<b id="partnerTitle">খুঁজছি…</b><span class="badge info" id="partnerBadge" hidden></span>
+<span class="live" id="liveBadge" hidden>● LIVE</span>
+<div class="spacer"></div>
+<button class="ghost" id="videoBtn" onclick="askVideo()" hidden>📹 Video</button>
+<button class="ghost" onclick="reportStranger()">🚩 Report</button>
+<button class="ghost" onclick="blockStranger()">🚫 Block</button>
+</div>
+<div id="videoBox" hidden>
+<div class="live-banner">● LIVE — দুইজনেই Allow করেছেন বলে camera চালু। Recording হচ্ছে না।</div>
+<div class="video-grid">
+<div class="video-tile"><video id="remoteVideo" autoplay playsinline></video><span class="tag">অচেনা বন্ধু</span></div>
+<div class="video-tile"><video id="localVideo" autoplay playsinline muted></video><span class="tag">আপনি</span></div>
+</div>
+<div class="control-bar">
+<button class="red" onclick="stopVideo(true)">⏹ Video বন্ধ করুন</button>
+</div>
+</div>
+<div id="videoAsk" class="warn" hidden>
+<p style="margin:0 0 8px">📹 অপরজন video call করতে চান। <b>আপনি Allow না করলে আপনার camera চালু হবে না।</b></p>
+<button class="green" onclick="allowVideo()">✅ Allow camera</button>
+<button class="ghost" onclick="declineVideo()">না, text-ই থাক</button>
+</div>
+<div id="msgs"></div>
+<div id="typingLine"></div>
+<div class="chat-bar">
+<input id="chatInput" placeholder="মেসেজ লিখুন… (বাংলা / Banglish / English)" maxlength="1000"
+  onkeydown="if(event.key==='Enter')sendChat()" oninput="sendTyping()">
+<button onclick="sendChat()" id="sendBtn">পাঠান ➤</button>
+</div>
+<div class="control-bar">
+<button class="red" onclick="endChat()">⏹ শেষ করুন</button>
+<button onclick="nextStranger()">⏭ Next — নতুন মানুষ</button>
+</div>
+</section>
+
+<p class="center"><small>CamLink Pro v3.1.0 · Stranger mode-এ chat save হয় না (শুধু report করলে শেষ কয়েকটা মেসেজ moderation-এর জন্য থাকে)</small></p>
+</main>
+<div class="toast" id="toast"></div>
+<script>
+const $=id=>document.getElementById(id);
+let scope="bd", interests=new Set(), ws=null, pc=null, localStream=null, pendingIce=[];
+let state="landing", videoOn=false, typingTimer=null, pingTimer=null;
+const INTEREST_LABELS={cricket:"🏏 ক্রিকেট",music:"🎵 গান",study:"📚 পড়াশোনা",tech:"💻 টেক",
+movie:"🎬 সিনেমা",travel:"✈️ ভ্রমণ",food:"🍔 খাবার",gaming:"🎮 গেমিং",books:"📖 বই",
+football:"⚽ ফুটবল",art:"🎨 আর্ট",business:"💼 ব্যবসা"};
+for(const [k,label] of Object.entries(INTEREST_LABELS)){
+  const b=document.createElement("button");b.className="chip";b.textContent=label;
+  b.onclick=()=>{if(interests.has(k)){interests.delete(k);b.classList.remove("sel")}
+    else if(interests.size<6){interests.add(k);b.classList.add("sel")}
+    else toast("সর্বোচ্চ ৬টা বিষয় বেছে নেওয়া যাবে")};
+  $("interestChips").appendChild(b);
+}
+function toggleTheme(){const t=document.documentElement.dataset.theme==="light"?"dark":"light";
+  document.documentElement.dataset.theme=t;try{localStorage.setItem("camlink_theme",t)}catch(e){}}
+function toast(t){const el=$("toast");el.textContent=t;el.classList.add("show");
+  clearTimeout(el._t);el._t=setTimeout(()=>el.classList.remove("show"),3200)}
+function setScope(s){scope=s;$("scopeBd").classList.toggle("sel",s==="bd");
+  $("scopeWorld").classList.toggle("sel",s==="world")}
+function anonId(){let id="";try{id=localStorage.getItem("camlink_anon")||""}catch(e){}
+  if(!id){id=(crypto.randomUUID?crypto.randomUUID():"a"+Date.now()+Math.random());
+    try{localStorage.setItem("camlink_anon",id)}catch(e){}}return id}
+async function refreshOnline(){try{const d=await fetch("/api/stranger/stats").then(r=>r.json());
+  $("onlineCount").textContent=d.online}catch(e){}}
+refreshOnline();setInterval(refreshOnline,15000);
+function sysMsg(t){const d=document.createElement("div");d.className="sys";d.textContent=t;
+  $("msgs").appendChild(d);$("msgs").scrollTop=$("msgs").scrollHeight}
+function chatMsg(t,me){const d=document.createElement("div");
+  d.className="msg "+(me?"me":"them");d.textContent=t;
+  $("msgs").appendChild(d);$("msgs").scrollTop=$("msgs").scrollHeight}
+function flag(cc){if(!cc||cc.length!==2)return "🌍";
+  return String.fromCodePoint(...[...cc].map(c=>127397+c.charCodeAt(0)))}
+async function startChat(){
+  if(!$("ageCheck").checked){$("landingMsg").textContent="আগে ১৮+ নিশ্চিত করুন ✅";return}
+  $("startBtn").disabled=true;$("landingMsg").textContent="যোগ হচ্ছি…";
+  try{
+    const r=await fetch("/api/stranger/join",{method:"POST",
+      headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({age_confirmed:true,scope,interests:[...interests],anon_id:anonId()})});
+    const d=await r.json();
+    if(!r.ok)throw new Error(d.detail||"হলো না, আবার চেষ্টা করুন");
+    connectWs(d.ticket);
+  }catch(e){$("landingMsg").textContent=e.message}
+  $("startBtn").disabled=false;
+}
+function connectWs(ticket){
+  ws?.close();clearInterval(pingTimer);
+  const proto=location.protocol==="https:"?"wss:":"ws:";
+  ws=new WebSocket(`${proto}//${location.host}/ws/stranger?ticket=${encodeURIComponent(ticket)}`);
+  ws.onmessage=ev=>handle(JSON.parse(ev.data));
+  ws.onclose=()=>{if(state!=="landing"&&state!=="ended"){sysMsg("সংযোগ বন্ধ হয়ে গেছে");setState("ended")}};
+  pingTimer=setInterval(()=>{if(ws&&ws.readyState===1)ws.send(JSON.stringify({type:"ping"}))},25000);
+}
+function setState(s){state=s;
+  $("landing").hidden=s!=="landing";
+  $("chatCard").hidden=s==="landing";
+  $("videoBtn").hidden=s!=="chatting"||videoOn;
+  $("sendBtn").disabled=s!=="chatting";
+  $("chatInput").disabled=s!=="chatting";
+}
+function handle(m){
+  if(m.type==="hello"||m.type==="waiting"){
+    setState("waiting");$("partnerTitle").textContent="🔍 অচেনা বন্ধু খুঁজছি…";
+    $("partnerBadge").hidden=true;
+    if(m.type==="waiting")sysMsg(`অপেক্ষা করুন… এখন ${m.online} জন online`);
+  }
+  else if(m.type==="matched"){
+    setState("chatting");$("msgs").innerHTML="";
+    $("partnerTitle").textContent="অচেনা বন্ধু যুক্ত হয়েছেন";
+    const b=$("partnerBadge");b.hidden=false;
+    b.textContent=flag(m.partner_country)+" "+(m.partner_country==="BD"?"বাংলাদেশ":(m.partner_country||"অজানা দেশ"));
+    sysMsg("👋 সালাম দিয়ে আড্ডা শুরু করুন! নম্বর/link পাঠানো যাবে না।");
+    if(m.shared_interests?.length)
+      sysMsg("দুইজনেরই পছন্দ: "+m.shared_interests.map(i=>INTEREST_LABELS[i]||i).join(", "));
+    $("chatInput").focus();
+  }
+  else if(m.type==="chat"){chatMsg(m.text,false);$("typingLine").textContent=""}
+  else if(m.type==="typing"){$("typingLine").textContent=m.on?"অপরজন লিখছেন…":""}
+  else if(m.type==="filtered"){sysMsg("⚠️ "+m.message)}
+  else if(m.type==="partner_left"){stopVideo(false);setState("ended");
+    $("partnerTitle").textContent="অপরজন চলে গেছেন";
+    sysMsg("অপরজন চলে গেছেন। Next চাপলে নতুন মানুষ পাবেন।")}
+  else if(m.type==="ended"){stopVideo(false);setState("ended");
+    $("partnerTitle").textContent="আড্ডা শেষ";sysMsg("আড্ডা শেষ। Next চাপলে আবার শুরু।")}
+  else if(m.type==="reported"||m.type==="blocked_ok"){toast(m.message)}
+  else if(m.type==="video_request"){$("videoAsk").hidden=false}
+  else if(m.type==="video_requested"){sysMsg("📹 Video-র অনুরোধ পাঠানো হয়েছে — অপরজন Allow করলে চালু হবে")}
+  else if(m.type==="video_waiting"){sysMsg("✅ "+m.message)}
+  else if(m.type==="video_start"){startVideo(m)}
+  else if(m.type==="video_stopped"){stopVideo(false);sysMsg("⏹ Video বন্ধ হয়েছে")}
+  else if(m.type==="offer"&&pc){pc.setRemoteDescription(m).then(async()=>{
+      const ans=await pc.createAnswer();await pc.setLocalDescription(ans);
+      wsSend({type:"answer",sdp:ans.sdp});flushIce()})}
+  else if(m.type==="answer"&&pc){pc.setRemoteDescription(m).then(flushIce)}
+  else if(m.type==="ice"&&pc){if(pc.remoteDescription)pc.addIceCandidate(m.candidate).catch(()=>{});
+    else pendingIce.push(m.candidate)}
+}
+function flushIce(){pendingIce.forEach(c=>pc.addIceCandidate(c).catch(()=>{}));pendingIce=[]}
+function wsSend(o){if(ws&&ws.readyState===1)ws.send(JSON.stringify(o))}
+function sendChat(){const t=$("chatInput").value.trim();if(!t||state!=="chatting")return;
+  wsSend({type:"chat",text:t});chatMsg(t,true);$("chatInput").value="";
+  wsSend({type:"typing",on:false})}
+function sendTyping(){wsSend({type:"typing",on:true});
+  clearTimeout(typingTimer);typingTimer=setTimeout(()=>wsSend({type:"typing",on:false}),1500)}
+function nextStranger(){stopVideo(false);$("msgs").innerHTML="";$("videoAsk").hidden=true;
+  if(state==="ended"||!ws||ws.readyState!==1){startChat();return}
+  wsSend({type:"next"});setState("waiting");$("partnerTitle").textContent="🔍 নতুন বন্ধু খুঁজছি…"}
+function endChat(){stopVideo(false);wsSend({type:"end"})}
+function reportStranger(){if(state!=="chatting"){toast("আগে কারো সাথে যুক্ত হোন");return}
+  const reason=prompt("Report-এর কারণ লিখুন: abuse / spam / sexual / scam / underage / other","abuse");
+  if(reason===null)return;wsSend({type:"report",reason:reason.trim().toLowerCase()})}
+function blockStranger(){if(state!=="chatting"){toast("আগে কারো সাথে যুক্ত হোন");return}
+  if(!confirm("এই মানুষটাকে Block করবেন? তার সাথে আর কখনো match হবে না।"))return;
+  stopVideo(false);$("msgs").innerHTML="";wsSend({type:"block"})}
+function askVideo(){$("videoAsk").hidden=false;
+  sysMsg("📹 Video চাইলে নিচে Allow camera চাপুন — দুইজনেই Allow না করলে চালু হবে না")}
+function declineVideo(){$("videoAsk").hidden=true;sysMsg("ঠিক আছে, text chat-ই চলুক 💬")}
+async function allowVideo(){$("videoAsk").hidden=true;wsSend({type:"video_allow"})}
+async function startVideo(m){
+  try{
+    localStream=await navigator.mediaDevices.getUserMedia({video:true,audio:true});
+  }catch(e){toast("Camera/mic permission পাওয়া যায়নি");wsSend({type:"video_stop"});return}
+  $("localVideo").srcObject=localStream;
+  pc=new RTCPeerConnection({iceServers:m.iceServers||[]});
+  localStream.getTracks().forEach(t=>pc.addTrack(t,localStream));
+  pc.ontrack=e=>{$("remoteVideo").srcObject=e.streams[0]};
+  pc.onicecandidate=e=>{if(e.candidate)wsSend({type:"ice",candidate:e.candidate})};
+  videoOn=true;$("videoBox").hidden=false;$("liveBadge").hidden=false;
+  $("videoBtn").hidden=true;
+  sysMsg("● LIVE — video চালু। যেকোনো সময় বন্ধ করা যাবে, recording হচ্ছে না।");
+  if(m.initiator){const offer=await pc.createOffer();
+    await pc.setLocalDescription(offer);wsSend({type:"offer",sdp:offer.sdp})}
+}
+function stopVideo(notify){
+  if(notify)wsSend({type:"video_stop"});
+  localStream?.getTracks().forEach(t=>t.stop());localStream=null;
+  pc?.close();pc=null;pendingIce=[];videoOn=false;
+  $("videoBox").hidden=true;$("liveBadge").hidden=true;$("videoAsk").hidden=true;
+  $("remoteVideo").srcObject=null;$("localVideo").srcObject=null;
+  if(state==="chatting")$("videoBtn").hidden=false;
+}
+</script>
+</body></html>

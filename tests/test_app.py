@@ -162,7 +162,7 @@ def test_v11_pages_have_new_features():
     guest = client.get("/join/abc").text
     for marker in ["switchCamera", "toggleTorch", "recording", "setLang", "chat"]:
         assert marker in guest, marker
-    assert client.get("/health").json() == {"ok": True, "version": "3.0.2"}
+    assert client.get("/health").json() == {"ok": True, "version": "3.1.0"}
 
 def test_default_expiry_is_10_minutes():
     from datetime import datetime
@@ -583,7 +583,7 @@ def test_v141_admin_mail_diagnostic_no_secrets(monkeypatch):
     assert r.status_code == 200, r.text
     d = r.json()
     assert d["mail_provider"] == "resend" and d["mail_configured"] is True
-    assert d["version"] == "3.0.2" and d["otp_enabled"] is False
+    assert d["version"] == "3.1.0" and d["otp_enabled"] is False
     assert "re_do-not-leak" not in r.text
 
 
@@ -806,7 +806,7 @@ def test_v200_stats_config_health_og_pwa():
     assert d["permission_counts"].get("camera", 0) >= 1
     assert client.get("/api/stats").status_code == 401
     health = client.get("/health").json()
-    assert health == {"ok": True, "version": "3.0.2"}
+    assert health == {"ok": True, "version": "3.1.0"}
     cfg = client.get("/api/config").json()
     assert cfg["max_guests"] == 3 and "db" not in cfg
     # OG invite preview carries owner + title, no token leak beyond the URL itself
@@ -951,3 +951,128 @@ def test_v302_second_audit_fixes(monkeypatch):
     # pinned dependencies
     req = open("requirements.txt").read()
     assert ">=" not in req and "fastapi==" in req
+
+# ---------- v3.1.0 stranger mode ----------
+def stranger_ticket(scope="world", interests=None, anon="anon-a", country=None, age=True):
+    headers = {"CF-IPCountry": country} if country else {}
+    r = client.post("/api/stranger/join", headers=headers, json={
+        "age_confirmed": age, "scope": scope,
+        "interests": interests or [], "anon_id": anon})
+    return r
+
+def recv_until(ws, mtype, tries=8):
+    for _ in range(tries):
+        m = ws.receive_json()
+        if m.get("type") == mtype:
+            return m
+    raise AssertionError(f"never got {mtype}")
+
+def test_v310_stranger_page_age_and_stats():
+    page = client.get("/stranger")
+    assert page.status_code == 200 and "Start chatting" in page.text and "১৮" in page.text
+    assert "Allow camera" in page.text and "recording" in page.text.lower()
+    assert stranger_ticket(age=False).status_code == 403  # 18+ gate
+    r = stranger_ticket(scope="bd", interests=["cricket", "bogus"], country="BD")
+    assert r.status_code == 200 and r.json()["country"] == "BD"
+    assert r.json()["interests"] == ["cricket"]  # unknown interests dropped
+    assert client.get("/api/stranger/stats").json()["online"] >= 0
+    assert "Start chatting" in client.get("/").text  # landing entry on home
+    css = client.get("/static/app.css").text
+    assert "Hind Siliguri" in css and ".field label" in css  # clean design system
+
+def test_v310_stranger_match_chat_filter_next_end():
+    ta = stranger_ticket(anon="match-a").json()["ticket"]
+    tb = stranger_ticket(anon="match-b").json()["ticket"]
+    with client.websocket_connect(f"/ws/stranger?ticket={ta}") as a:
+        assert recv_until(a, "waiting")["type"] == "waiting"
+        with client.websocket_connect(f"/ws/stranger?ticket={tb}") as b:
+            assert recv_until(a, "matched")["type"] == "matched"
+            assert recv_until(b, "matched")["type"] == "matched"
+            a.send_json({"type": "chat", "text": "আসসালামু আলাইকুম!"})
+            assert recv_until(b, "chat")["text"] == "আসসালামু আলাইকুম!"
+            # contact info is filtered, never delivered
+            a.send_json({"type": "chat", "text": "amar number 01712345678"})
+            assert recv_until(a, "filtered")["type"] == "filtered"
+            a.send_json({"type": "chat", "text": "mail me x@gmail.com www.evil.com"})
+            assert recv_until(a, "filtered")["type"] == "filtered"
+            b.send_json({"type": "chat", "text": "filter kaj koreche"})
+            assert recv_until(a, "chat")["text"] == "filter kaj koreche"
+            # Next: a requeues, b is told partner left
+            a.send_json({"type": "next"})
+            assert recv_until(b, "partner_left")["reason"] == "next"
+            assert recv_until(a, "waiting")["type"] == "waiting"
+            a.send_json({"type": "end"})
+            assert recv_until(a, "ended")["type"] == "ended"
+
+def test_v310_stranger_bd_scope_and_interests():
+    # BD-only user must not match a non-BD partner
+    ta = stranger_ticket(scope="bd", anon="bd-a", country="BD").json()["ticket"]
+    tb = stranger_ticket(scope="world", anon="bd-b", country="US").json()["ticket"]
+    tc = stranger_ticket(scope="world", interests=["cricket"], anon="bd-c", country="BD").json()["ticket"]
+    with client.websocket_connect(f"/ws/stranger?ticket={ta}") as a:
+        recv_until(a, "waiting")
+        with client.websocket_connect(f"/ws/stranger?ticket={tb}") as b:
+            recv_until(b, "waiting")  # US partner not matched to BD-only
+            with client.websocket_connect(f"/ws/stranger?ticket={tc}") as c:
+                m = recv_until(a, "matched")
+                assert m["partner_country"] == "BD"
+                recv_until(c, "matched")
+
+def test_v310_stranger_report_block_no_rematch():
+    ta = stranger_ticket(anon="block-a").json()["ticket"]
+    tb = stranger_ticket(anon="block-b").json()["ticket"]
+    with client.websocket_connect(f"/ws/stranger?ticket={ta}") as a:
+        recv_until(a, "waiting")
+        with client.websocket_connect(f"/ws/stranger?ticket={tb}") as b:
+            recv_until(a, "matched"); recv_until(b, "matched")
+            b.send_json({"type": "chat", "text": "kharap kotha"})
+            recv_until(a, "chat")
+            a.send_json({"type": "report", "reason": "abuse"})
+            assert recv_until(a, "reported")["type"] == "reported"
+            a.send_json({"type": "block"})
+            assert recv_until(a, "blocked_ok")["type"] == "blocked_ok"
+            assert recv_until(b, "partner_left")["reason"] == "blocked"
+            # blocked pair never rematches: a waits, b next also waits
+            assert recv_until(a, "waiting")["type"] == "waiting"
+            b.send_json({"type": "next"})
+            assert recv_until(b, "waiting")["type"] == "waiting"
+
+def test_v310_stranger_video_both_consent_gate():
+    ta = stranger_ticket(anon="vid-a").json()["ticket"]
+    tb = stranger_ticket(anon="vid-b").json()["ticket"]
+    with client.websocket_connect(f"/ws/stranger?ticket={ta}") as a:
+        recv_until(a, "waiting")
+        with client.websocket_connect(f"/ws/stranger?ticket={tb}") as b:
+            recv_until(a, "matched"); recv_until(b, "matched")
+            # signaling before consent is dropped (ping/pong proves order)
+            a.send_json({"type": "offer", "sdp": "early"})
+            b.send_json({"type": "ping"})
+            assert recv_until(b, "pong")["type"] == "pong"
+            # one Allow is not enough
+            a.send_json({"type": "video_allow"})
+            assert recv_until(a, "video_waiting")["type"] == "video_waiting"
+            assert recv_until(b, "video_request")["type"] == "video_request"
+            a.send_json({"type": "offer", "sdp": "still-early"})
+            b.send_json({"type": "ping"})
+            assert recv_until(b, "pong")["type"] == "pong"
+            # both Allow -> video_start, first allower is initiator
+            b.send_json({"type": "video_allow"})
+            ma = recv_until(a, "video_start"); mb = recv_until(b, "video_start")
+            assert ma["initiator"] is True and mb["initiator"] is False
+            assert ma["iceServers"]  # STUN (+TURN if configured) only now
+            a.send_json({"type": "offer", "sdp": "real-offer"})
+            assert recv_until(b, "offer")["sdp"] == "real-offer"
+            # either side stops instantly, consent resets
+            b.send_json({"type": "video_stop"})
+            assert recv_until(a, "video_stopped")["by"] == "partner"
+            assert recv_until(b, "video_stopped")["by"] == "me"
+
+def test_v310_contact_filter_unit():
+    from app.stranger import contains_contact_info
+    for bad in ["01712345678", "০১৭১২৩৪৫৬৭৮", "+880 1712-345678",
+                "x@gmail.com", "visit www.site.com", "facebook id: rahim",
+                "call 1234567"]:
+        assert contains_contact_info(bad), bad
+    for ok in ["আসসালামু আলাইকুম", "kemon acho?", "ami 2026 sale pass korechi",
+               "cricket khela dekhso?"]:
+        assert not contains_contact_info(ok), ok

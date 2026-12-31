@@ -26,12 +26,24 @@
 <button class="ghost" id="installBtn" onclick="installApp()" hidden>📲 Install App</button>
 <div class="lang"><button class="ghost" onclick="setLang('bn')">বাংলা</button><button class="ghost" onclick="setLang('en')">English</button></div></header>
 
+<div class="card center"><div class="big-emoji">👋</div>
+<h2>অচেনা বন্ধুর সাথে আড্ডা</h2>
+<p class="sub">Account ছাড়াই anonymous chat — শুধু বাংলাদেশ বা সারা বিশ্বের কারো সাথে।
+Video শুধু দুইজনেই Allow করলে।</p>
+<a href="/stranger"><button class="big-btn">▶️ Start chatting</button></a></div>
+
 <div class="card" id="authCard"><h2 data-i18n="authTitle"></h2>
 <form id="authForm" method="post" action="/api/auth/login" onsubmit="return submitAuth(event)">
-<input id="ownerName" name="name" autocomplete="name" data-i18n-ph="namePh">
-<input id="ownerEmail" name="username" type="email" autocomplete="username" inputmode="email" placeholder="Email">
-<input id="ownerPassword" name="password" type="password" autocomplete="current-password" data-i18n-ph="passPh">
-<button id="regBtn" type="submit" onclick="authKind='register';ownerPassword.autocomplete='new-password'" data-i18n="register"></button><button id="loginBtn" type="submit" onclick="authKind='login';ownerPassword.autocomplete='current-password'" data-i18n="login"></button>
+<div class="field"><label for="ownerName">নাম / Name</label>
+<input id="ownerName" name="name" autocomplete="name" data-i18n-ph="namePh"></div>
+<div class="field"><label for="ownerEmail">Email</label>
+<input id="ownerEmail" name="username" type="email" autocomplete="username" inputmode="email" placeholder="you@example.com" required></div>
+<div class="field"><label for="ownerPassword">Password</label>
+<input id="ownerPassword" name="password" type="password" autocomplete="current-password" data-i18n-ph="passPh" required>
+<p class="hint">কমপক্ষে ৮ অক্ষর · Login একবার করলেই ৩০ দিন মনে থাকবে</p></div>
+<div class="form-actions">
+<button id="regBtn" type="submit" onclick="authKind='register';ownerPassword.autocomplete='new-password'" data-i18n="register"></button><button id="loginBtn" class="ghost" type="submit" onclick="authKind='login';ownerPassword.autocomplete='current-password'" data-i18n="login"></button>
+</div>
 </form>
 <p><a href="#" onclick="toggleForgot();return false">🔑 Password ভুলে গেছেন? / Forgot password</a></p>
 <p id="authMsg"></p></div>
@@ -129,7 +141,7 @@
 <div class="card premium"><h2>⭐ Premium</h2><p>Free: 10 minute session, recording download. Premium (coming soon): lomba session, cloud recording save, nijer logo. Bondhu invite korle duijonei premium free — payment ekhono chalu hoy nai, tai ekhon sob free.</p>
 <button class="ghost" onclick="inviteFriend()">👥 Bondhu invite koro</button>
 <button class="ghost" onclick="remindGuest()">🔔 Guest-ke mone koriye dao</button></div>
-<nav class="bottom-nav"><button onclick="scrollTo({top:0,behavior:'smooth'})">🏠 Home</button><button onclick="liveCard.scrollIntoView({behavior:'smooth'})">🔴 Live</button><button onclick="galleryBox.scrollIntoView({behavior:'smooth'})">🎞 Gallery</button><button onclick="historyBox.scrollIntoView({behavior:'smooth'})">👥 History</button></nav>
+<nav class="bottom-nav"><button onclick="scrollTo({top:0,behavior:'smooth'})">🏠 Home</button><button onclick="liveCard.scrollIntoView({behavior:'smooth'})">🔴 Live</button><button onclick="galleryBox.scrollIntoView({behavior:'smooth'})">🎞 Gallery</button><button onclick="historyBox.scrollIntoView({behavior:'smooth'})">👥 History</button><a href="/stranger"><button>👋 Stranger</button></a></nav>
 <div class="toast" id="toast"></div>
 <script>
 const I18N={
@@ -556,5 +568,4 @@ function renderWaiting(guests){const w=(guests||[]).filter(g=>g.status==="waitin
 waitingBox.innerHTML=w.map(g=>`<div class="warn">⏳ ${esc(g.name||"Guest")} waiting room-e ache
 <button class="green" onclick="guestAction(${g.id},'approve')">✅ Accept</button>
 <button class="red" onclick="guestAction(${g.id},'block')">🚫 Block</button></div>`).join("")}
-else historyBox.textContent=t("loginFirst");
 </script></body></html>
