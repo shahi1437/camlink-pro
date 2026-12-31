@@ -28,9 +28,9 @@
 <meta name="twitter:image:alt" content="আড্ডামেলা AddaMela logo">
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
-<link rel="preload" href="/static/app.css?v=3.5.0" as="style">
+<link rel="preload" href="/static/app.css?v=4.0.0" as="style">
 <link rel="apple-touch-icon" href="/static/icon-192.png">
-<link rel="stylesheet" href="/static/app.css?v=3.5.0">
+<link rel="stylesheet" href="/static/app.css?v=4.0.0">
 <script type="application/ld+json">{"@context":"https://schema.org","@type":"WebApplication","name":"আড্ডামেলা (AddaMela)","alternateName":["AddaMela Chat","আড্ডামেলা চ্যাট"],"url":"https://addamela.onrender.com/","description":"Anonymous stranger chat for Bangladesh. Chat with strangers in Bangla, Banglish or English, with optional blur video. No account needed.","applicationCategory":"CommunicationApplication","operatingSystem":"Web","inLanguage":["bn","en"],"isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"BDT"},"audience":{"@type":"PeopleAudience","suggestedMinAge":18},"areaServed":{"@type":"Country","name":"Bangladesh"}}</script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem("camlink_theme")||"dark"}catch(e){document.documentElement.dataset.theme="dark"}</script>
 </head><body>
@@ -42,15 +42,17 @@
 
 <div id="announceBanner" class="announce" hidden></div>
 <section id="landing">
-<div class="hero"><div style="font-size:72px" aria-hidden="true">💬</div><h1 style="font-size:56px;margin:4px">আড্ডামেলা</h1><p class="tagline">অচেনা মানুষের সাথে আড্ডা — Stranger Chat Bangladesh, anonymous chat BD, account ছাড়াই এক tap-এ</p><div class="online-pulse"><span class="online-dot"></span><span><b id="onlineCount">…</b> জন online</span></div><div id="nightBanner" hidden></div></div>
+<div class="hero"><h1 style="font-size:52px;margin:4px">আড্ডামেলা</h1><p class="tagline">অচেনা মানুষের সাথে আড্ডা — Stranger Chat Bangladesh, anonymous chat BD, account ছাড়াই এক tap-এ</p><div class="online-pulse"><span class="online-dot"></span><span><b id="onlineCount">…</b> জন online</span></div><div id="nightBanner" hidden></div></div>
 <div class="card glass">
-<details id="filterBox"><summary>⚙️ Filter (optional)</summary><div class="scope-row">
+<div class="pick"><span>আমি</span><div class="seg" data-pref="gender"><button data-v="m">👦 ছেলে</button><button data-v="f">👧 মেয়ে</button><button data-v="">বলব না</button></div></div>
+<div class="pick"><span>কথা বলতে চাই</span><div class="seg" data-pref="seek"><button data-v="">যে কেউ</button><button data-v="f">👧 মেয়ে</button><button data-v="m">👦 ছেলে</button></div></div>
+<div class="two pick"><label><span class="form-label">আমার জেলা</span><select id="districtSel"><option value="">— জেলা বেছে নিন (optional) —</option><option value="dhaka">ঢাকা</option><option value="faridpur">ফরিদপুর</option><option value="gazipur">গাজীপুর</option><option value="gopalganj">গোপালগঞ্জ</option><option value="kishoreganj">কিশোরগঞ্জ</option><option value="madaripur">মাদারীপুর</option><option value="manikganj">মানিকগঞ্জ</option><option value="munshiganj">মুন্সীগঞ্জ</option><option value="narayanganj">নারায়ণগঞ্জ</option><option value="narsingdi">নরসিংদী</option><option value="rajbari">রাজবাড়ী</option><option value="shariatpur">শরীয়তপুর</option><option value="tangail">টাঙ্গাইল</option><option value="bandarban">বান্দরবান</option><option value="brahmanbaria">ব্রাহ্মণবাড়িয়া</option><option value="chandpur">চাঁদপুর</option><option value="chattogram">চট্টগ্রাম</option><option value="cumilla">কুমিল্লা</option><option value="coxsbazar">কক্সবাজার</option><option value="feni">ফেনী</option><option value="khagrachhari">খাগড়াছড়ি</option><option value="lakshmipur">লক্ষ্মীপুর</option><option value="noakhali">নোয়াখালী</option><option value="rangamati">রাঙামাটি</option><option value="bagerhat">বাগেরহাট</option><option value="chuadanga">চুয়াডাঙ্গা</option><option value="jashore">যশোর</option><option value="jhenaidah">ঝিনাইদহ</option><option value="khulna">খুলনা</option><option value="kushtia">কুষ্টিয়া</option><option value="magura">মাগুরা</option><option value="meherpur">মেহেরপুর</option><option value="narail">নড়াইল</option><option value="satkhira">সাতক্ষীরা</option><option value="bogura">বগুড়া</option><option value="joypurhat">জয়পুরহাট</option><option value="naogaon">নওগাঁ</option><option value="natore">নাটোর</option><option value="chapainawabganj">চাঁপাইনবাবগঞ্জ</option><option value="pabna">পাবনা</option><option value="rajshahi">রাজশাহী</option><option value="sirajganj">সিরাজগঞ্জ</option><option value="barguna">বরগুনা</option><option value="barishal">বরিশাল</option><option value="bhola">ভোলা</option><option value="jhalokati">ঝালকাঠি</option><option value="patuakhali">পটুয়াখালী</option><option value="pirojpur">পিরোজপুর</option><option value="habiganj">হবিগঞ্জ</option><option value="moulvibazar">মৌলভীবাজার</option><option value="sunamganj">সুনামগঞ্জ</option><option value="sylhet">সিলেট</option><option value="dinajpur">দিনাজপুর</option><option value="gaibandha">গাইবান্ধা</option><option value="kurigram">কুড়িগ্রাম</option><option value="lalmonirhat">লালমনিরহাট</option><option value="nilphamari">নীলফামারী</option><option value="panchagarh">পঞ্চগড়</option><option value="rangpur">রংপুর</option><option value="thakurgaon">ঠাকুরগাঁও</option><option value="jamalpur">জামালপুর</option><option value="mymensingh">ময়মনসিংহ</option><option value="netrokona">নেত্রকোণা</option><option value="sherpur">শেরপুর</option></select></label>
+<label><span class="form-label">যে জেলার মানুষ চাই</span><select id="wantSel"><option value="">যেকোনো জেলা</option></select></label></div>
+<details id="filterBox"><summary>⚙️ আরো filter</summary><div class="scope-row">
 <button class="scope-btn sel" id="scopeBd" onclick="setScope('bd')">🇧🇩 শুধু বাংলাদেশ</button>
 <button class="scope-btn" id="scopeWorld" onclick="setScope('world')">🌍 সারা বিশ্ব</button></div>
 <h3>আজকের mood</h3>
 <div class="mood-grid" id="moodGrid"></div>
-<div class="field"><label for="districtSel">আমার জেলা</label>
-<select id="districtSel"><option value="">— জেলা বেছে নিন (optional) —</option><option value="dhaka">ঢাকা</option><option value="faridpur">ফরিদপুর</option><option value="gazipur">গাজীপুর</option><option value="gopalganj">গোপালগঞ্জ</option><option value="kishoreganj">কিশোরগঞ্জ</option><option value="madaripur">মাদারীপুর</option><option value="manikganj">মানিকগঞ্জ</option><option value="munshiganj">মুন্সীগঞ্জ</option><option value="narayanganj">নারায়ণগঞ্জ</option><option value="narsingdi">নরসিংদী</option><option value="rajbari">রাজবাড়ী</option><option value="shariatpur">শরীয়তপুর</option><option value="tangail">টাঙ্গাইল</option><option value="bandarban">বান্দরবান</option><option value="brahmanbaria">ব্রাহ্মণবাড়িয়া</option><option value="chandpur">চাঁদপুর</option><option value="chattogram">চট্টগ্রাম</option><option value="cumilla">কুমিল্লা</option><option value="coxsbazar">কক্সবাজার</option><option value="feni">ফেনী</option><option value="khagrachhari">খাগড়াছড়ি</option><option value="lakshmipur">লক্ষ্মীপুর</option><option value="noakhali">নোয়াখালী</option><option value="rangamati">রাঙামাটি</option><option value="bagerhat">বাগেরহাট</option><option value="chuadanga">চুয়াডাঙ্গা</option><option value="jashore">যশোর</option><option value="jhenaidah">ঝিনাইদহ</option><option value="khulna">খুলনা</option><option value="kushtia">কুষ্টিয়া</option><option value="magura">মাগুরা</option><option value="meherpur">মেহেরপুর</option><option value="narail">নড়াইল</option><option value="satkhira">সাতক্ষীরা</option><option value="bogura">বগুড়া</option><option value="joypurhat">জয়পুরহাট</option><option value="naogaon">নওগাঁ</option><option value="natore">নাটোর</option><option value="chapainawabganj">চাঁপাইনবাবগঞ্জ</option><option value="pabna">পাবনা</option><option value="rajshahi">রাজশাহী</option><option value="sirajganj">সিরাজগঞ্জ</option><option value="barguna">বরগুনা</option><option value="barishal">বরিশাল</option><option value="bhola">ভোলা</option><option value="jhalokati">ঝালকাঠি</option><option value="patuakhali">পটুয়াখালী</option><option value="pirojpur">পিরোজপুর</option><option value="habiganj">হবিগঞ্জ</option><option value="moulvibazar">মৌলভীবাজার</option><option value="sunamganj">সুনামগঞ্জ</option><option value="sylhet">সিলেট</option><option value="dinajpur">দিনাজপুর</option><option value="gaibandha">গাইবান্ধা</option><option value="kurigram">কুড়িগ্রাম</option><option value="lalmonirhat">লালমনিরহাট</option><option value="nilphamari">নীলফামারী</option><option value="panchagarh">পঞ্চগড়</option><option value="rangpur">রংপুর</option><option value="thakurgaon">ঠাকুরগাঁও</option><option value="jamalpur">জামালপুর</option><option value="mymensingh">ময়মনসিংহ</option><option value="netrokona">নেত্রকোণা</option><option value="sherpur">শেরপুর</option></select></div>
 <div class="field"><label for="campusSel">🎓 Campus (optional)</label>
 <select id="campusSel"><option value="">— campus বেছে নিন —</option>
 <option value="diu">Daffodil International University</option><option value="du">Dhaka University</option>
@@ -62,19 +64,28 @@
 <label class="perm-item"><input type="checkbox" id="campusOnly">
 <span>🎓 <b>শুধু আমার campus</b></span></label>
 <label class="perm-item"><input type="checkbox" id="strictCheck">
-<span>🏠 <b>শুধু আমার জেলা</b> <small>(GPS যাচাই লাগবে)</small></span></label>
+<span>🏠 <b>শুধু আমার জেলা</b> <small>(GPS দিয়ে যাচাই করা মানুষ)</small></span></label>
 <details><summary>🔑 Reconnect code আছে?</summary>
 <input id="reconnectInput" inputmode="numeric" maxlength="4" placeholder="৪ সংখ্যার code"></details>
 </details><div id="streakLine" class="streak-line" hidden></div>
 <button class="big-btn green" id="startBtn" style="font-size:28px;padding:22px;width:100%" onclick="startChat()">▶️ Start</button><p class="center"><small>Start চাপলেই বোঝা যাবে আপনার বয়স ১৮+</small></p><input id="hp" tabindex="-1" autocomplete="off" style="position:absolute;left:-9999px" aria-hidden="true">
 <p id="landingMsg"></p>
+<button class="big-btn tong-btn" onclick="openTongSheet()"><span style="font-size:30px">☕</span><span>টং দোকানে বসুন<small id="tongCount">৬ জনের group আড্ডা</small></span></button><p id="tongMsg" class="center"></p>
 <p class="center"><small>🚩 Report করলে প্রমাণ admin-এর কাছে যাবে।</small></p>
 <button class="ghost" style="width:100%" onclick="openFeedback('landing')">💬 মতামত / সমস্যা জানান</button>
 </div>
 <div class="card glass" id="pollCard" hidden><h3>🔥 আজকের তর্ক</h3><h2 id="pollQ"></h2><div id="pollOpts"></div>
 <div class="poll-foot"><small id="pollNote"></small><button class="ghost" id="pollShare" hidden>📤 তর্ক ছড়ান</button></div></div>
-<div class="card glass"><h3>🎭 ৩০ সেকেন্ডের quiz</h3><h2>আপনি কোন টাইপের আড্ডাবাজ?</h2>
-<button class="big-btn" onclick="openQuiz()">Quiz শুরু করুন</button></div></section>
+<div class="tiles">
+<button class="tile" onclick="openNotes()"><span>📜</span>চিরকুট<small>অচেনা কেউ উত্তর দেবে</small><i class="count" id="noteBadge" hidden></i></button>
+<button class="tile" onclick="openMap()"><span>🗺️</span>আড্ডার মানচিত্র<small>আপনার জেলা কত নম্বরে?</small></button>
+<button class="tile" onclick="openMirror()"><span>🪞</span>অচেনার চোখে আমি<small>তারা আপনাকে কী বলেছে</small></button>
+<button class="tile" onclick="openDialect()"><span>🗣️</span>ভাষার লড়াই<small>কোন এলাকার শব্দ বোঝেন?</small></button>
+<button class="tile" onclick="openRadio()"><span>📻</span>মাঝরাতের রেডিও<small>নামহীন কণ্ঠ, রাত ১২টায়</small></button>
+<button class="tile" onclick="openEnvelopes()"><span>⏳</span>৩০ দিনের খাম<small>এক মাস পরে খুলবে</small></button>
+<button class="tile" onclick="openQuiz()"><span>🎭</span>আড্ডাবাজ quiz<small>আপনি কোন টাইপ?</small></button>
+<div class="tile" style="cursor:default"><span>🕯️</span>লোডশেডিং<small>রোজ রাতে একবার, কখন কেউ জানে না</small></div>
+</div></section>
 
 <section id="chatCard" class="card glass" hidden>
 <div class="head-row"><b id="partnerTitle">খুঁজছি…</b>
@@ -82,25 +93,20 @@
 <span class="live" id="liveBadge" hidden>● LIVE</span>
 <span class="badge adda-chip" id="addaChip" hidden>⏳ 1:00</span>
 <div class="spacer"></div>
-<button class="ghost icon-btn" id="videoBtn" onclick="tapCamera()" title="Video call" hidden>📹 Video</button>
+<button class="ghost icon-btn" id="audioBtn" onclick="tapCamera('audio')" title="Voice call" aria-label="Voice call" hidden>📞</button>
+<button class="ghost icon-btn" id="videoBtn" onclick="tapCamera()" title="Video call" aria-label="Video call" hidden>📹</button>
 <button class="ghost icon-btn" onclick="blockStranger()" title="Block">🚫</button></div>
-<div id="waitingBox" hidden><p id="waitingText" style="font-size:20px;text-align:center">মানুষ খুঁজতেছি… আরেকজন এলেই chat শুরু হবে</p><button class="big-btn" style="width:100%" onclick="shareInvite()">🔗 বন্ধুকে invite পাঠান</button><button class="ghost" style="width:100%" onclick="openQuiz()">🎭 ততক্ষণে একটা quiz খেলুন</button><p class="center"><small>অন্য tab-এ গেলেও চলবে, কেউ এলে শব্দ হবে।</small></p></div><div class="chem" id="chemRow" hidden><span>❤️ Chemistry</span>
+<div class="ride" id="rideBox" hidden><canvas id="rideCanvas" width="720" height="236" aria-hidden="true"></canvas>
+<div class="ride-line"><span id="rideFrom"></span><span class="ride-dots" id="rideDots"></span><span id="rideTo"></span></div><div class="ride-now" id="rideNow" aria-live="polite"></div></div>
+<div class="exit-ask" id="exitAsk" hidden><b>🚉 শেষ station আসছে। পাশের মানুষটার সাথে…</b><p class="hint">সে জানবে না আপনি কী বেছেছেন। দুজনেই “একসাথে নামব” বললে আবার দেখা করার code পাবেন।</p>
+<button onclick="exitVote(true)">💛 একসাথে নামব</button> <button class="ghost" onclick="exitVote(false)">👋 এখানেই বিদায়</button></div>
+<div class="end-card" id="endCard" hidden><h2>🎫 <span id="ticketRoute"></span></h2><p class="hint" id="ticketInfo"></p><p id="ticketCode" hidden></p>
+<div id="mirrorAsk" hidden><b>🪞 মানুষটা কেমন ছিল? একটা শব্দ দিয়ে যান</b><div class="chips" id="mirrorWords"></div></div>
+<button class="ghost" onclick="shareTicket()">📤 টিকিট share</button> <button class="ghost" onclick="openNotes()">📜 চিরকুট রেখে যান</button></div>
+<div id="waitingBox" hidden><div id="filterNote" class="exit-ask" hidden>শুধু <b id="filterWhat"></b> খোঁজা হচ্ছে, তাই একটু সময় লাগতে পারে।<br><button class="ghost" onclick="dropFilters()">🔓 যে কাউকে খুঁজুন</button></div><p id="waitingText" style="font-size:20px;text-align:center">মানুষ খুঁজতেছি… আরেকজন এলেই chat শুরু হবে</p><button class="big-btn" style="width:100%" onclick="shareInvite()">🔗 বন্ধুকে invite পাঠান</button><button class="ghost" style="width:100%" onclick="openQuiz()">🎭 ততক্ষণে একটা quiz খেলুন</button><p class="center"><small>অন্য tab-এ গেলেও চলবে, কেউ এলে শব্দ হবে।</small></p></div><div class="chem" id="chemRow" hidden><span>❤️ Chemistry</span>
 <div class="chem-bar"><div class="chem-fill" id="chemFill"></div></div><span id="chemVal">0%</span></div>
 
-<div id="videoBox" hidden>
-<div class="video-grid">
-<div class="video-tile remote-tile"><video id="remoteVideo" autoplay playsinline muted></video><button id="unmuteBtn" class="unmute-btn" onclick="unmuteRemote()" hidden>🔊 Sound</button>
-<div class="watermark" id="watermark"></div><span class="tag">আড্ডামেলা বন্ধু</span></div>
-<div class="video-tile local-tile"><video id="localVideo" autoplay playsinline muted></video><span class="tag">আপনি</span></div></div>
-<div class="reveal-bar"><div class="reveal-fill" id="revealFill"></div></div>
-<div class="control-bar">
-<button class="ghost icon-btn wide" onclick="wsSend({type:'video_reblur'});clearBlurSoon()" title="আবার blur">🫥</button>
-<button class="red icon-btn wide" onclick="stopVideo(true)" title="Stop">⏹</button>
-<button class="sos-btn" onclick="sosReport()">🆘 Report</button></div></div>
-
-<div id="videoAsk" class="ask-bar" hidden><span>📹</span>
-<button class="green icon-btn" onclick="acceptVideo()" aria-label="Accept">✓</button>
-<button class="ghost icon-btn" onclick="declineVideo()" aria-label="Decline">✕</button></div>
+<button class="mission-chip" id="missionChip" onclick="togglePanel('missionPanel')" hidden></button>
 <div id="iceCard" class="ice-card" hidden><span id="iceText"></span>
 <button class="ghost icon-btn" onclick="wsSend({type:'icebreaker'})">🔀</button>
 <button class="ghost icon-btn" onclick="iceCard.hidden=true">✕</button></div>
@@ -111,19 +117,29 @@
 <button onclick="sendReaction('❤️')">❤️</button><button onclick="sendReaction('🤣')">🤣</button><button onclick="sendReaction('💀')">💀</button><button onclick="sendReaction('🫡')">🫡</button><button onclick="sendReaction('🥲')">🥲</button><button onclick="sendReaction('🔥')">🔥</button></span>
 <button class="ghost icon-btn" id="extendBtn" onclick="extendAdda()" hidden>আরো থাকো ⏳</button></div>
 <div class="plus-menu" id="plusMenu" hidden>
-<button onclick="openVibe()">💞<br>Vibe Match</button>
+<button onclick="playPanel('missionPanel','mission_new')">🕵️<br>গোপন মিশন</button>
+<button onclick="playPanel('mysteryPanel','mystery_start')">🧩<br>আধখানা রহস্য</button>
+<button onclick="playPanel('maskPanel')">🎭<br>মুখোশ</button>
+<button onclick="playPanel('dialectPanel','dialect_start')">🗣️<br>ভাষা</button>
+<button onclick="envelopePanel()">⏳<br>খাম</button>
+<button onclick="openVibe()">💞<br>Vibe</button>
+<details class="more-menu"><summary>আরো</summary><div>
 <button onclick="openTtt()">⭕<br>কাটাকুটি</button>
-<button onclick="togglePanel('gameRow')">🎮<br>Game</button>
-<button onclick="togglePanel('songPanel')">🎧<br>গান</button>
-<button onclick="togglePanel('doodlePanel')">✏️<br>Doodle</button>
-<button onclick="sendCha()">☕<br>এক কাপ চা</button>
 <button onclick="togglePanel('todPanel')">🃏<br>Truth/Dare</button>
-<button onclick="togglePanel('storyPanel')">📖<br>এক লাইন গল্প</button>
-<button onclick="togglePanel('districtPanel')">🗺️<br>জেলা guess</button>
-<button onclick="toggleRain()" id="rainBtn">🌧️<br>বৃষ্টির আড্ডা</button>
-<button onclick="wsSend({type:'silent_request'});toast('🤫…')">🤫<br>Silent</button>
+<button onclick="togglePanel('doodlePanel')">✏️<br>Doodle</button>
+<button onclick="togglePanel('songPanel')">🎧<br>গান</button>
+<button onclick="sendCha()">☕<br>এক কাপ চা</button>
 <button onclick="wsSend({type:'reconnect_request'});toast('🔑…')">🔑<br>আবার দেখা</button>
-</div>
+<button onclick="togglePanel('gameRow')">✊<br>Game</button>
+<button onclick="togglePanel('storyPanel')">📖<br>গল্প</button>
+<button onclick="togglePanel('districtPanel')">🏠<br>জেলা guess</button>
+<button onclick="toggleRain()" id="rainBtn">🌧️<br>বৃষ্টি</button>
+</div></details></div>
+<div class="panel" id="missionPanel" hidden><div id="missionBody"></div></div>
+<div class="panel" id="mysteryPanel" hidden><div id="mysteryBody"></div></div>
+<div class="panel" id="maskPanel" hidden><div id="maskBody"></div></div>
+<div class="panel" id="dialectPanel" hidden><div id="dialectBody"></div></div>
+<div class="panel" id="envPanel" hidden><div id="envBody"></div></div>
 <div class="panel" id="vibePanel" hidden><div id="vibeBody"></div></div>
 <div class="panel" id="tttPanel" hidden><div class="ttt-grid" id="tttGrid"></div><p class="center" id="tttMsg" aria-live="polite"></p>
 <div class="control-bar" style="margin:0"><button class="ghost" id="tttAgain" onclick="wsSend({type:'ttt_start'})" hidden>🔁 আবার খেলি</button></div></div>
@@ -163,7 +179,13 @@
 <button class="red" id="endBtn" onclick="endChat()">⏹ শেষ</button>
 <button onclick="nextStranger()">⏭ Next</button></div>
 </section>
-<p class="center"><small>আড্ডামেলা v3.5.0 · শুধু আসল মানুষ, কোনো AI/bot না</small></p></main>
+<section id="tongCard" class="card glass" hidden><div class="head-row"><b id="tongTitle"></b><div class="spacer"></div><button class="ghost icon-btn" onclick="shareTong()">🔗 ডাকুন</button><button class="red icon-btn" onclick="leaveTong()">উঠি</button></div>
+<p class="hint" id="tongCodeLine"></p><div class="seats" id="tongSeats"></div><div class="tong-videos" id="tongVideos"></div>
+<div class="control-bar"><button onclick="tongVideo()" id="tongVideoBtn">📹 Video-তে যোগ দিন</button><button class="ghost" id="tongMicBtn" onclick="tongToggle('audio','tongMicBtn','🎙️','🔇')" aria-label="Mic" hidden>🎙️</button><button class="ghost" id="tongCamBtn" onclick="tongToggle('video','tongCamBtn','📹','🚫')" aria-label="Camera" hidden>📹</button><button class="ghost" onclick="tongSend({type:'topic'})">☕ মামা, একটা কথা তোলেন</button></div>
+<div id="tongMsgs" aria-live="polite"></div>
+<div class="chat-bar"><input id="tongInput" maxlength="500" placeholder="টেবিলে কিছু বলুন…" onkeydown="if(event.key==='Enter')sendTong()"><button onclick="sendTong()" aria-label="Send">➤</button></div>
+<p class="center"><small>কারো কাপে চাপলে mute বা report করা যায়</small></p></section>
+<p class="center"><small>আড্ডামেলা v4.0.0 · শুধু আসল মানুষ, কোনো AI/bot না</small></p></main>
 <div class="feedback-overlay" id="feedbackModal" hidden>
 <div class="feedback-card" role="dialog" aria-modal="true" aria-labelledby="feedbackTitle">
 <h2 id="feedbackTitle">💬 আপনার মতামত</h2>
@@ -189,12 +211,24 @@
 <button class="ghost" onclick="closeFeedback()">পরে</button>
 <button class="green" id="feedbackSend" onclick="submitFeedback()">পাঠান ➤</button></div>
 </div></div>
+<div id="videoAsk" class="ask-bar" role="alertdialog" aria-labelledby="askText" hidden><span id="askIcon">📹</span><b id="askText"></b>
+<button class="green icon-btn" id="askYes">✓ ধরুন</button><button class="red icon-btn" id="askNo">না</button></div>
+<div class="call" id="callView" hidden>
+<div class="video-tile remote-tile"><video id="remoteVideo" autoplay playsinline muted></video><div class="watermark" id="watermark"></div></div>
+<div class="call-face" aria-hidden="true">🎭</div>
+<div class="call-top"><span>আড্ডামেলা বন্ধু</span><span id="remoteMic" hidden>🔇</span><span id="callTime"></span><span id="callStatus" role="status"></span><span class="spacer"></span><span id="callNet" aria-label="Network">▂▄▆</span></div>
+<button id="unmuteBtn" class="unmute-btn" onclick="unmuteRemote()" hidden>🔊 Sound</button>
+<div class="video-tile local-tile" id="localTile"><video id="localVideo" autoplay playsinline muted></video></div>
+<div class="call-bar"><button id="micBtn" onclick="toggleMic()" aria-label="Mic">🎙️</button><button id="camBtn" onclick="toggleCam()" aria-label="Camera">📹</button><button id="flipBtn" onclick="flipCam()" aria-label="Camera ঘোরান">🔄</button>
+<button onclick="miniCall()" aria-label="Chat-এ যান">💬</button><button onclick="sosReport()" aria-label="Report">🆘</button><button class="hang" onclick="stopVideo(true)" aria-label="Call কাটুন">📵</button></div></div>
+<div class="feedback-overlay" id="sheet" hidden><div class="feedback-card" role="dialog" aria-modal="true" aria-labelledby="sheetTitle"><div class="sheet-head"><h2 id="sheetTitle"></h2><button class="ghost icon-btn" onclick="closeSheet()" aria-label="বন্ধ করুন">✕</button></div><div id="sheetBody"></div></div></div>
+<div class="dark" id="dark" hidden></div><div class="dark-bar" id="darkBar" hidden><span id="darkLeft"></span><button class="ghost" onclick="lightsOn()">💡 আলো</button></div>
 <div class="feedback-overlay quiz-card-overlay" id="quizModal" hidden><div class="feedback-card" role="dialog" aria-modal="true" aria-label="Quiz">
 <button class="ghost icon-btn quiz-close" onclick="closeQuiz()" aria-label="বন্ধ করুন">✕</button><div id="quizBody"></div></div></div>
 <div class="toast" id="toast" role="status"></div>
 <script>
 const $=id=>document.getElementById(id);
-let pendingOffer=null,pendingAnswer=null;let scope="bd",mood="",ws=null,pc=null,localStream=null,pendingIce=[];
+let scope="bd",mood="",ws=null,pc=null,localStream=null;
 let state="landing",videoOn=false,videoPending=false,typingTimer=null,pingTimer=null;
 let addaLeft=0,addaTimer=null,silentLeft=0,silentTimer=null,strictMode=false,reverifyTimer=null;
 const MOODS={adda:"💬 আড্ডা",mon_kharap:"🌧️ মন খারাপ",study_break:"☕ Study break",
@@ -221,9 +255,6 @@ $("scopeWorld").classList.toggle("sel",s==="world")}
 function anonId(){let id="";try{id=localStorage.getItem("camlink_anon")||""}catch(e){}
 if(!id){id=crypto.randomUUID?crypto.randomUUID():"a"+Date.now()+Math.random();
 try{localStorage.setItem("camlink_anon",id)}catch(e){}}return id}
-async function refreshOnline(){try{const d=await fetch("/api/stranger/stats").then(r=>r.json());
-$("onlineCount").textContent=d.online}catch(e){}}
-refreshOnline();setInterval(refreshOnline,12000);
 async function loadBanner(){try{const d=await fetch("/api/config").then(r=>r.json());
 const b=$("announceBanner");
 if(d.maintenance_mode){b.hidden=false;b.textContent="🛠️ "+(d.maintenance_message||"Maintenance");
@@ -265,7 +296,8 @@ closeFeedback();toast("💬 ধন্যবাদ! মতামত admin-এর 
 feedbackRating=0;setFeedbackRating(0);$("feedbackText").value="";
 }catch(e){$("feedbackMsg").textContent=e.message}
 $("feedbackSend").disabled=false}
-function maybePromptFeedback(){if(!hadChat)return;hadChat=false;
+let chatsDone=0;
+function maybePromptFeedback(){if(!hadChat)return;hadChat=false;if(++chatsDone<3)return; /* the ticket comes first */
 try{if(sessionStorage.getItem("addamela_feedback_prompted"))return;
 const last=+localStorage.getItem("addamela_feedback_at")||0;
 if(Date.now()-last<7*24*3600*1000)return;
@@ -282,23 +314,25 @@ function gpsReading(){return new Promise((res,rej)=>{
 if(!navigator.geolocation)return rej(new Error("GPS নেই"));
 navigator.geolocation.getCurrentPosition(p=>res(p.coords),()=>rej(new Error("GPS পাওয়া যায়নি")),
 {enableHighAccuracy:true,timeout:12000,maximumAge:0})})}
+/* one join call for both 1-to-1 and the group table */
+async function getTicket(group,extra={}){const body={age_confirmed:true,scope,mood,anon_id:anonId(),district:$("districtSel").value,
+timezone:Intl.DateTimeFormat().resolvedOptions().timeZone||"",hp:$("hp").value,gender:prefs.gender,...(group?{}:{seek:prefs.seek,want_district:$("wantSel").value,
+district_strict:strictMode,reconnect_code:$("reconnectInput").value.trim(),campus:$("campusSel").value,campus_only:$("campusOnly").checked}),...extra};
+const r=await fetch("/api/stranger/join",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+const d=await r.json();if(!r.ok)throw new Error(typeof d.detail==="string"?d.detail:"আবার চেষ্টা করুন");return d}
 async function startChat(){
+if(prefs.seek&&!prefs.gender){const t="আগে বলুন আপনি ছেলে না মেয়ে, তাহলে filter কাজ করবে";$("landingMsg").textContent=t;toast(t);return}
 if($("campusOnly").checked&&!$("campusSel").value){$("landingMsg").textContent="আগে campus বেছে নিন";return}
 strictMode=$("strictCheck").checked;
 const district=$("districtSel").value;
 if(strictMode&&!district){$("landingMsg").textContent="আগে নিজের জেলা বেছে নিন";return}
 armAlert();$("startBtn").disabled=true;$("landingMsg").textContent="…";
-try{const body={age_confirmed:true,scope,mood,anon_id:anonId(),district,
-district_strict:strictMode,reconnect_code:$("reconnectInput").value.trim(),
-timezone:Intl.DateTimeFormat().resolvedOptions().timeZone||"",hp:$("hp").value,signals:{tz:Intl.DateTimeFormat().resolvedOptions().timeZone,lang:navigator.language,w:screen.width},campus:$("campusSel").value,campus_only:$("campusOnly").checked};
+try{const gps={};
 if(strictMode){$("landingMsg").textContent="📍 যাচাই হচ্ছে…";
 const c1=await gpsReading();await new Promise(r=>setTimeout(r,3000));
 const c2=await gpsReading();
-body.lat=c1.latitude;body.lon=c1.longitude;body.accuracy=c1.accuracy;body.speed=c1.speed;
-body.lat2=c2.latitude;body.lon2=c2.longitude;body.accuracy2=c2.accuracy}
-const r=await fetch("/api/stranger/join",{method:"POST",
-headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
-const d=await r.json();if(!r.ok)throw new Error(d.detail||"আবার চেষ্টা করুন");
+Object.assign(gps,{lat:c1.latitude,lon:c1.longitude,accuracy:c1.accuracy,speed:c1.speed,lat2:c2.latitude,lon2:c2.longitude,accuracy2:c2.accuracy})}
+const d=await getTicket(false,gps);
 if(d.streak_days||d.chats_completed){const sl=$("streakLine");sl.hidden=false;
 sl.textContent="🔥 "+(d.streak_days||0)+" দিন streak · "+(d.badge||"")+" · "+d.chats_completed+" আড্ডা"}
 $("landingMsg").textContent="";$("reconnectInput").value="";connectWs(d.ticket);
@@ -318,10 +352,11 @@ $("partnerTitle").textContent="📶 সংযোগ কেটে গেছে";s
 pingTimer=setInterval(()=>{if(ws&&ws.readyState===1)ws.send(JSON.stringify({type:"ping"}))},10000)}
 function setState(s){state=s;$("landing").hidden=s!=="landing";
 $("chatCard").hidden=s==="landing";
-$("videoBtn").hidden=s!=="chatting"||videoOn;
+$("videoBtn").hidden=$("audioBtn").hidden=s!=="chatting"||videoOn;
 $("funBar").hidden=$("chemRow").hidden=$("reportBtn").hidden=s!=="chatting";
 $("homeBtn").hidden=s==="chatting";$("endBtn").hidden=s==="ended";
-if(s!=="waiting")$("skeleton").hidden=true;$("waitingBox").hidden=s!=="waiting";$("voiceBtn").hidden=s!=="chatting";
+if(s==="waiting")drawWaitFilter();else $("skeleton").hidden=true;
+if(s==="landing"){stopRide();$("endCard").hidden=true}$("waitingBox").hidden=s!=="waiting";$("voiceBtn").hidden=s!=="chatting";
 if(s!=="chatting"){$("plusMenu").hidden=true;$("videoAsk").hidden=true;
 document.querySelectorAll(".panel").forEach(p=>p.hidden=true);stopAdda()}
 $("sendBtn").disabled=s!=="chatting"||silentLeft>0;
@@ -333,7 +368,7 @@ function tickAdda(){$("addaChip").textContent="⏳ "+Math.floor(Math.max(0,addaL
 String(Math.max(0,addaLeft)%60).padStart(2,"0")}
 function stopAdda(){clearInterval(addaTimer);$("addaChip").hidden=true;$("extendBtn").hidden=true}
 function extendAdda(){wsSend({type:"adda_extend"});toast("⏳ আরো থাকো…")}
-function handle(m){if(funHandle(m))return;
+function handle(m){if(callHandle(m)||rideHandle(m)||featureHandle(m)||funHandle(m))return;
 if(m.type==="hello"||m.type==="waiting"){setState("waiting");$("skeleton").hidden=false;
 $("partnerTitle").textContent="মানুষ খুঁজতেছি…";$("partnerBadge").hidden=true;$("iceCard").hidden=true}
 else if(m.type==="matched"){hadChat=true;haptic([25,40,25]);stopVideo(false);clearInterval(silentTimer);silentLeft=0;setState("chatting");$("skeleton").hidden=true;
@@ -341,8 +376,8 @@ clearMsgs();$("gameMsg").textContent="";$("storyLines").innerHTML="";
 $("chemFill").style.width="0";$("chemVal").textContent="0%";
 $("partnerTitle").textContent="আড্ডামেলা বন্ধু";
 const b=$("partnerBadge");b.hidden=false;
-b.textContent=flag(m.partner_country)+(m.partner_district?" 🏠"+m.partner_district:"")+
-(m.partner_district_verified?" ✓":"")+(m.mood?" "+(MOODS[m.mood]||""):"");
+/* district and mood stay behind the mask until both agree */
+b.textContent=flag(m.partner_country)+(m.partner_district_verified?" 🏠✓":"");
 $("watermark").textContent="আড্ডামেলা "+(m.session_code||"");
 if(m.icebreaker){$("iceText").textContent="💡 "+m.icebreaker;$("iceCard").hidden=false}
 startAdda(m.adda_seconds||60);$("chatInput").focus()}
@@ -393,30 +428,12 @@ else if(m.type==="reported"){toast(m.message);stopVideo(false);setState("ended")
 $("partnerTitle").textContent="🆘 Admin-কে পাঠানো হয়েছে";maybePromptFeedback()}
 else if(m.type==="blocked_ok"){toast(m.message);hadChat=false}
 else if(m.type==="district_revoked"){toast("📍 যাচাই ব্যর্থ");stopVideo(false);setState("landing")}
-else if(m.type==="pong"){if(m.reveal!==undefined)setReveal(m.reveal);if(m.reverify)reverify()}
-else if(m.type==="reveal"){setReveal(m.level)}
-else if(m.type==="video_request"){$("videoAsk").hidden=false}
-else if(m.type==="video_waiting"){videoPending=true;$("videoBtn").textContent="⏳"}
-else if(m.type==="video_declined"){videoPending=false;$("videoBtn").textContent="📹 Video";toast("📹 ✕")}
-else if(m.type==="video_banned"){videoPending=false;$("videoBtn").textContent="📹 Video";toast("📹 🚫")}
-else if(m.type==="camera_locked"){videoPending=false;$("videoBtn").textContent="📹 Video";
-toast("📹 আগে ৩টা আড্ডা শেষ করুন ("+m.chats_completed+"/3)")}
-else if(m.type==="video_start"){$("videoAsk").hidden=true;startVideo(m)}
-else if(m.type==="video_stopped"){stopVideo(false)}
-else if(m.type==="offer"&&!pc){pendingOffer=m}
-else if(m.type==="offer"&&pc){pc.setRemoteDescription({type:"offer",sdp:m.sdp}).then(async()=>{
-const ans=await pc.createAnswer();await pc.setLocalDescription(ans);
-wsSend({type:"answer",sdp:ans.sdp});flushIce()}).catch(()=>{})}
-else if(m.type==="answer"&&!pc){pendingAnswer=m}
-else if(m.type==="answer"&&pc){pc.setRemoteDescription({type:"answer",sdp:m.sdp}).then(flushIce).catch(()=>{})}
-else if(m.type==="ice"){if(pc&&pc.remoteDescription)pc.addIceCandidate(m.candidate).catch(()=>{});
-else pendingIce.push(m.candidate)}}
-function flushIce(){pendingIce.forEach(c=>pc.addIceCandidate(c).catch(()=>{}));pendingIce=[]}
+else if(m.type==="pong"){if(m.reverify)reverify()}}
 function wsSend(o){if(ws&&ws.readyState===1)ws.send(JSON.stringify(o))}
 function sendChat(){const t=$("chatInput").value.trim();if(!t||state!=="chatting")return;
 if(/(\+?880|0)1[3-9]\d{8}|[\w.+-]+@[\w-]+\.[\w.]+|https?:\/\//.test(t.replace(/[\s\-]/g,""))){
 toast("নম্বর/email/link পাঠানো যাবে না");haptic(60);return}
-wsSend({type:"chat",text:t});chatMsg(t,true);$("chatInput").value="";wsSend({type:"typing",on:false})}
+wsSend({type:"chat",text:t});if(ride)ride.msgs++;chatMsg(t,true);$("chatInput").value="";wsSend({type:"typing",on:false})}
 function sendTyping(){wsSend({type:"typing",on:true});clearTimeout(typingTimer);
 typingTimer=setTimeout(()=>wsSend({type:"typing",on:false}),1500)}
 function floatReaction(e){const d=document.createElement("div");d.className="reaction-float";
@@ -451,61 +468,6 @@ c.width=480;c.height=Math.round(480*v.videoHeight/v.videoWidth);
 c.getContext("2d").drawImage(v,0,0,c.width,c.height);
 frame=c.toDataURL("image/jpeg",0.72)}catch(e){}}
 wsSend({type:"report",reason:"abuse",frame});toast("🆘 পাঠানো হচ্ছে…")}
-/* camera */
-function tapCamera(){if(state!=="chatting"||videoOn||videoPending)return;
-videoPending=true;$("videoBtn").textContent="⏳";wsSend({type:"video_allow"})}
-function acceptVideo(){$("videoAsk").hidden=true;wsSend({type:"video_allow"})}
-function declineVideo(){$("videoAsk").hidden=true;wsSend({type:"video_decline"})}
-let revealTimer=null;
-function setReveal(level){level=Math.max(0,Math.min(1,level));
-const blur=(6*(1-level)).toFixed(1);
-$("remoteVideo").style.filter=level>=1?"none":`blur(${blur}px)`;
-$("revealFill").style.width=Math.round(level*100)+"%"}
-function clearBlurSoon(){clearInterval(revealTimer);const t0=Date.now();
-setReveal(0);revealTimer=setInterval(()=>{const l=(Date.now()-t0)/3000;
-setReveal(l);if(l>=1)clearInterval(revealTimer)},100)}
-function unmuteRemote(){const v=$("remoteVideo");v.muted=false;
-v.play().then(()=>{$("unmuteBtn").hidden=true}).catch(()=>{$("unmuteBtn").hidden=false})}
-let remoteStream=null,isInitiator=false,iceRestarted=false;
-let videoRun=0;
-async function startVideo(m){isInitiator=!!m.initiator;iceRestarted=false;const run=++videoRun;
-try{
-const stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:"user"},audio:true});
-/* chat ended while the permission box was open: camera must not stay on */
-if(run!==videoRun){stream.getTracks().forEach(t=>t.stop());return}
-localStream=stream;
-}catch(e){if(run!==videoRun)return;toast("📹 ✕");wsSend({type:"video_stop"});stopVideo(false);return}
-const lv=$("localVideo");lv.srcObject=localStream;lv.muted=true;
-lv.play().catch(()=>{});
-pc=new RTCPeerConnection({iceServers:m.iceServers||[]});
-localStream.getTracks().forEach(t=>pc.addTrack(t,localStream));
-remoteStream=new MediaStream();
-pc.ontrack=e=>{const v=$("remoteVideo");
-if(e.streams&&e.streams[0]){remoteStream=e.streams[0]}
-else if(!remoteStream.getTracks().includes(e.track)){remoteStream.addTrack(e.track)}
-if(v.srcObject!==remoteStream)v.srcObject=remoteStream;
-v.muted=true;v.play().then(()=>{v.muted=false;
-setTimeout(()=>{if(v.paused){v.muted=true;v.play().catch(()=>{});
-$("unmuteBtn").hidden=false}},350)}).catch(()=>{$("unmuteBtn").hidden=false})};
-pc.onicecandidate=e=>{if(e.candidate)wsSend({type:"ice",candidate:e.candidate})};
-pc.oniceconnectionstatechange=async()=>{if(!pc)return;
-if((pc.iceConnectionState==="failed"||pc.iceConnectionState==="disconnected")
-&&isInitiator&&!iceRestarted){iceRestarted=true;
-try{pc.restartIce();const offer=await pc.createOffer({iceRestart:true});
-await pc.setLocalDescription(offer);wsSend({type:"offer",sdp:offer.sdp})}catch(e){}}};
-videoOn=true;videoPending=false;
-$("videoBox").hidden=false;$("liveBadge").hidden=false;$("videoBtn").hidden=true;
-clearBlurSoon();
-if(pendingOffer){const o=pendingOffer;pendingOffer=null;await pc.setRemoteDescription({type:"offer",sdp:o.sdp});const ans=await pc.createAnswer();await pc.setLocalDescription(ans);wsSend({type:"answer",sdp:ans.sdp});flushIce()}
-if(pendingAnswer){const a=pendingAnswer;pendingAnswer=null;await pc.setRemoteDescription({type:"answer",sdp:a.sdp});flushIce()}
-if(m.initiator){const offer=await pc.createOffer();
-await pc.setLocalDescription(offer);wsSend({type:"offer",sdp:offer.sdp})}}
-function stopVideo(notify){videoRun++;if(notify)wsSend({type:"video_stop"});
-localStream?.getTracks().forEach(t=>t.stop());localStream=null;
-pc?.close();pc=null;remoteStream=null;clearInterval(revealTimer);setReveal(1);$("unmuteBtn").hidden=true;pendingIce=[];pendingOffer=null;pendingAnswer=null;videoOn=false;videoPending=false;
-$("videoBox").hidden=true;$("liveBadge").hidden=true;$("videoAsk").hidden=true;
-$("videoBtn").textContent="📹 Video";$("remoteVideo").srcObject=null;$("localVideo").srcObject=null;
-if(state==="chatting")$("videoBtn").hidden=false}
 /* voice note: hold to talk */
 let recorder=null,recChunks=[],recStream=null,recStart=0,analyser=null,rafId=null;
 function voiceBubble(data,dur,me){const d=document.createElement("div");
@@ -572,7 +534,7 @@ function clearDoodle(){clearCanvas();wsSend({type:"doodle_clear"})}
 /* rainy adda: generated rain sound, no file */
 let rainOn=false,rainCtx=null,rainNodes=null,rainCanvas=null,rainRaf=null;
 function toggleRain(){$("plusMenu").hidden=true;rainOn=!rainOn;
-$("rainBtn").innerHTML=rainOn?"🌧️<br>বৃষ্টি বন্ধ":"🌧️<br>বৃষ্টির আড্ডা";
+$("rainBtn").innerHTML=rainOn?"🌧️<br>থামুক":"🌧️<br>বৃষ্টি";
 if(rainOn)startRain();else stopRain()}
 function startRain(){rainCanvas=document.createElement("canvas");
 rainCanvas.className="rain-canvas";document.body.appendChild(rainCanvas);
@@ -598,4 +560,4 @@ src.connect(filter).connect(gain).connect(rainCtx.destination);src.start();
 rainNodes={src,gain}}catch(e){}}
 function stopRain(){cancelAnimationFrame(rainRaf);rainCanvas?.remove();rainCanvas=null;
 try{rainNodes?.src.stop();rainCtx?.close()}catch(e){}rainNodes=null;rainCtx=null}
-</script><script src="/static/fun.js?v=3.5.0"></script></body></html>
+</script><script src="/static/fun.js?v=4.0.0"></script><script src="/static/call.js?v=4.0.0"></script><script src="/static/ride.js?v=4.0.0"></script><script src="/static/tong.js?v=4.0.0"></script><script src="/static/features.js?v=4.0.0"></script></body></html>

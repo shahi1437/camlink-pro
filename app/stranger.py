@@ -27,7 +27,7 @@ from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 
 from .db import SessionLocal
-from . import fun
+from . import fun, play
 from .models import StrangerReport, StrangerBan, StrangerTrust, now
 from .ratelimit import rate_limit, client_ip_from
 from .security import hash_ip, hash_token, new_token
@@ -322,6 +322,11 @@ class StrangerUser:
     story_lines: list = field(default_factory=list)
     district: str = ""          # self-declared home district (matching)
     campus: str = ""
+    gender: str = ""            # self-declared m|f, never shown to anyone
+    seek: str = ""              # m|f = only match that gender
+    want_district: str = ""     # only match someone from this district
+    mirror_for: str = ""        # last partner's hash: one kind word allowed
+    call_mode: str = "video"
     campus_only: bool = False
     streak_days: int = 0
     district_strict: bool = False
@@ -411,6 +416,12 @@ def _compatible(a: StrangerUser, b: StrangerUser) -> bool:
     if a.reconnect_hash or b.reconnect_hash:
         # two friends holding the same code meet whatever filters they picked
         return a.reconnect_hash == b.reconnect_hash
+    # Who/where filters are strict both ways: an unset gender never slips in.
+    for x, y in ((a, b), (b, a)):
+        if x.seek and y.gender != x.seek:
+            return False
+        if x.want_district and y.district != x.want_district:
+            return False
     # Unknown country (no CDN header, e.g. plain Render) counts as
     # possibly-BD, otherwise BD-only users could never match at all.
     # A KNOWN non-BD country is always excluded from BD-only matching.
@@ -420,7 +431,7 @@ def _compatible(a: StrangerUser, b: StrangerUser) -> bool:
         return False
     # Mood is a preference: after MOOD_WAIT seconds a real human in another
     # mood beats an empty waiting room. Campus/district-only stay strict.
-    if a.mood and b.mood and a.mood != b.mood and \
+    if a.mood and b.mood and a.mood != b.mood and not _dark() and \
             time.time() - min(a.waiting_since, b.waiting_since) < MOOD_WAIT:
         return False
     if a.district_strict or b.district_strict:
@@ -430,6 +441,12 @@ def _compatible(a: StrangerUser, b: StrangerUser) -> bool:
         if not a.campus or a.campus != b.campus:
             return False
     return True
+
+
+def _dark() -> bool:
+    """Loadshedding: moods stop mattering, everybody online meets."""
+    from .social import loadshedding
+    return loadshedding()["on"]
 
 
 def _enqueue(me: StrangerUser):
@@ -457,7 +474,7 @@ def _find_partner(me: StrangerUser):
 async def _try_match(me: StrangerUser, quiet: bool = False):
     partner = None
     pair_id = secrets.token_hex(6)
-    shared: dict = {}
+    shared: dict = {"ride": play.new_ride()}
     with _lock:
         if me.state != "waiting":
             return
@@ -482,6 +499,7 @@ async def _try_match(me: StrangerUser, quiet: bool = False):
                 u.adda_deadline = time.time() + ADDA_SECONDS
                 u.adda_pair = pair_id
                 u.session_code = pair_id[:6].upper()
+                u.mirror_for = ""
             me.partner_id, partner.partner_id = partner.conn_id, me.conn_id
             _pair_messages[frozenset((me.conn_id, partner.conn_id))] = deque(maxlen=20)
     if partner:
@@ -491,6 +509,7 @@ async def _try_match(me: StrangerUser, quiet: bool = False):
                             "mood": me.mood if me.mood and me.mood == partner.mood else (me.mood or partner.mood),
                             "icebreaker": ice,
                             "adda_seconds": ADDA_SECONDS,
+                            "ride": play.ride_public(shared["ride"]),
                             "session_code": pair_id[:6].upper(),
                             "camera_unlocked": u.chats_completed >= 3
                             and not u.video_banned,
@@ -510,8 +529,17 @@ async def _try_match(me: StrangerUser, quiet: bool = False):
                          "queue": len(_waiting)})
 
 
-def _count_completed(me, partner):
-    if partner and me.chem_msgs + partner.chem_msgs >= 2:
+def _count_completed(me, partner) -> bool:
+    """A real two-way adda: trust, streak, map line, one kind word each."""
+    done = bool(partner and me.chem_msgs + partner.chem_msgs >= 2)
+    if done:
+        if me.chem_msgs and partner.chem_msgs:
+            me.mirror_for, partner.mirror_for = partner.anon_hash, me.anon_hash
+        try:
+            from .social import record_link
+            record_link(me.district, partner.district)
+        except Exception:
+            log.exception("map link failed")
         db = SessionLocal()
         try:
             for u in (me, partner):
@@ -535,6 +563,7 @@ def _count_completed(me, partner):
             log.exception("trust update failed")
         finally:
             db.close()
+    return done
 
 
 async def _end_pair(me: StrangerUser, notify_partner=True, reason="left"):
@@ -560,7 +589,83 @@ async def _end_pair(me: StrangerUser, notify_partner=True, reason="left"):
     if partner and notify_partner:
         await _send(partner, {"type": "partner_left", "reason": reason,
                               "online": online_count()})
+    for u in (me, partner):
+        if u and u.mirror_for:
+            await _send(u, {"type": "mirror_ask"})
     return partner
+
+
+def make_reconnect_code() -> str:
+    """4-digit code, 24h, stored hashed."""
+    with _lock:
+        for k in [k for k, v in _reconnect.items() if v < time.time()]:
+            _reconnect.pop(k, None)
+        for _ in range(50):
+            code = f"{secrets.randbelow(10000):04d}"
+            if hash_token("reconnect:" + code) not in _reconnect:
+                _reconnect[hash_token("reconnect:" + code)] = time.time() + 24 * 3600
+                return code
+    return ""
+
+
+def add_strike(anon_hash: str) -> int:
+    """Harassment strike; the third is a 24h device ban."""
+    with _lock:
+        count = _strikes.get(anon_hash, (0, 0))[0] + 1
+        _strikes[anon_hash] = (count, time.time() + 3600 if count >= 3 else 0)
+    if count >= 3:
+        db = SessionLocal()
+        try:
+            db.add(StrangerBan(ip_hash="", anon_hash=anon_hash, kind="full",
+                               expires_at=now() + timedelta(hours=24)))
+            db.commit()
+        finally:
+            db.close()
+    return count
+
+
+def file_report(me, target, reason: str, frame: str, snapshot: list, code: str, district: str):
+    """Store evidence, never match the pair again, escalate the device ban."""
+    reason = reason.lower() if reason.lower() in REPORT_REASONS else "other"
+    # One frame ONLY because the victim tapped Report.
+    if not (frame.startswith("data:image/jpeg;base64,") and len(frame) <= 400_000):
+        frame = ""
+    with _lock:
+        if len(_blocked) > 50000:
+            _blocked.clear()
+        _blocked.add(frozenset((me.anon_hash, target.anon_hash)))
+    db = SessionLocal()
+    try:
+        db.add(StrangerReport(
+            reason=reason, reporter_ip_hash=me.ip_hash, partner_ip_hash=target.ip_hash,
+            partner_anon_hash=target.anon_hash, frame_data=frame, status="pending",
+            session_code=code, district=district,
+            messages_json=json.dumps(snapshot, ensure_ascii=False)))
+        db.commit()
+        # Escalation: 1 report=24h video ban, 2=7d, 3=permanent.
+        # Automatic bans follow the device, never the IP: BD mobile
+        # carriers put thousands of people behind one IP (CGNAT).
+        # An admin's reviewed ban still covers IP + device.
+        total = db.query(StrangerReport).filter(
+            StrangerReport.partner_anon_hash == target.anon_hash,
+            StrangerReport.status != "dismissed").count()
+        kind, until = ("full", None) if total >= 3 else \
+            ("video", now() + (timedelta(days=7) if total == 2 else timedelta(hours=24)))
+        db.add(StrangerBan(ip_hash="", anon_hash=target.anon_hash, kind=kind, expires_at=until))
+        db.commit()
+    finally:
+        db.close()
+
+
+async def start_call(first: StrangerUser, second: StrangerUser, mode: str):
+    """Both sides agreed. `second` creates the WebRTC offer."""
+    first.video_consent = second.video_consent = True
+    _reset_reveal(first, second)
+    first.reveal_started = second.reveal_started = time.time()
+    for u, initiator in ((first, False), (second, True)):
+        await _send(u, {"type": "video_start", "initiator": initiator, "mode": mode,
+                        "iceServers": _ice_servers()})
+    await _push_reveal(first, second)
 
 
 def reveal_level(me: StrangerUser) -> float:
@@ -612,7 +717,10 @@ async def _adda_watch(a: StrangerUser, b: StrangerUser, pair_id: str):
         if a.state != "chatting" or b.state != "chatting":
             return
         if time.time() < a.adda_deadline:
+            await play.tick_ride(a, b, _send)
             continue
+        # both secretly chose "get off together": they get a way back
+        code = make_reconnect_code() if play.ride_together(a, b) else ""
         _count_completed(a, b)  # a full-length adda counts for trust + streak
         with _lock:
             _pair_messages.pop(frozenset((a.conn_id, b.conn_id)), None)
@@ -622,10 +730,11 @@ async def _adda_watch(a: StrangerUser, b: StrangerUser, pair_id: str):
             u.video_consent = False
             u.adda_pair = ""
             _reset_reveal(u)
-        await _send(a, {"type": "partner_left", "reason": "timer",
-                        "online": online_count()})
-        await _send(b, {"type": "partner_left", "reason": "timer",
-                        "online": online_count()})
+        for u in (a, b):
+            await _send(u, {"type": "partner_left", "reason": "timer", "code": code,
+                            "online": online_count()})
+            if u.mirror_for:
+                await _send(u, {"type": "mirror_ask"})
         return
 
 
@@ -661,6 +770,9 @@ class StrangerJoinIn(BaseModel):
     human_answer: str = Field(default="", max_length=10)
     campus: str = Field(default="", max_length=20)
     campus_only: bool = False
+    gender: str = Field(default="", max_length=1)
+    seek: str = Field(default="", max_length=1)
+    want_district: str = Field(default="", max_length=30)
     hp: str = Field(default="", max_length=100)
     signals: dict = Field(default_factory=dict)
 
@@ -755,6 +867,13 @@ def stranger_join(body: StrangerJoinIn, request: Request):
     district = body.district.strip().lower()
     if district and district not in allowed_districts():
         raise HTTPException(403, "এই জেলায় এখনো চালু হয়নি")
+    if body.gender not in ("", "m", "f") or body.seek not in ("", "m", "f"):
+        raise HTTPException(422, "ঠিক করে বেছে নিন")
+    if body.seek and not body.gender:
+        raise HTTPException(422, "আগে বলুন আপনি ছেলে না মেয়ে, তাহলে filter কাজ করবে")
+    want = body.want_district.strip().lower()
+    if want and want not in DISTRICTS:
+        raise HTTPException(422, "জেলা ঠিক নাই")
     verified = False
     district_score = 0
     if body.district_strict:
@@ -826,7 +945,8 @@ def stranger_join(body: StrangerJoinIn, request: Request):
                                          bool(country and country != "BD"),
                                          district_score, video_banned,
                                          chats_completed, campus,
-                                         bool(body.campus_only), streak_days),
+                                         bool(body.campus_only), streak_days,
+                                         body.gender, body.seek, want),
                                         time.time() + 120)
     return {"ticket": ticket, "scope": scope, "mood": mood, "district": district,
             "district_score": district_score,
@@ -846,6 +966,15 @@ def stranger_districts():
 @router.get("/api/stranger/stats")
 def stranger_public_stats():
     return stranger_stats()
+
+
+def use_ticket(ticket: str) -> dict | None:
+    """Single-use ticket for the group tables (same join checks as 1-to-1)."""
+    with _lock:
+        rec = _tickets.pop(hash_token(ticket or ""), None)
+    if not rec or rec[-1] < time.time():
+        return None
+    return {"ip_hash": rec[3], "anon_hash": rec[4], "district": rec[6][0], "video_banned": rec[6][5]}
 
 
 # ---------------- WebSocket: queue, chat, video consent ----------------
@@ -869,6 +998,7 @@ async def ws_stranger(websocket: WebSocket, ticket: str = ""):
                       district_score=dist[4], video_banned=dist[5],
                       chats_completed=dist[6], campus=dist[7],
                       campus_only=dist[8], streak_days=dist[9],
+                      gender=dist[10], seek=dist[11], want_district=dist[12],
                       strict_verified_at=time.time() if dist[1] else 0.0)
     with _lock:
         _users[me.conn_id] = me
@@ -938,23 +1068,10 @@ async def ws_stranger(websocket: WebSocket, ticket: str = ""):
                         return
                     continue
                 if contains_harassment(text):
-                    with _lock:
-                        cnt, _u = _strikes.get(me.anon_hash, (0, 0))
-                        cnt += 1
-                        _strikes[me.anon_hash] = (
-                            cnt, time.time() + 3600 if cnt >= 3 else 0)
+                    cnt = add_strike(me.anon_hash)
                     await _send(me, {"type": "strike", "count": cnt,
                                      "message": f"⚠️ Strike {cnt}/3"})
                     if cnt >= 3:
-                        _db2 = SessionLocal()
-                        try:
-                            _db2.add(StrangerBan(
-                                ip_hash="", anon_hash=me.anon_hash,
-                                kind="full",
-                                expires_at=now() + timedelta(hours=24)))
-                            _db2.commit()
-                        finally:
-                            _db2.close()
                         await _end_pair(me, reason="strike")
                         with _lock:
                             me.state = "ended"
@@ -975,6 +1092,7 @@ async def ws_stranger(websocket: WebSocket, ticket: str = ""):
                     me.chem_fast_replies += 1
                 me.last_msg_at = ts
                 await _push_chemistry(me, partner)
+                await play.on_chat(me, partner, text, _send)
                 if me.video_consent and partner.video_consent and me.reveal_started:
                     me.reveal_msgs += 1
                     partner.reveal_msgs = me.reveal_msgs
@@ -994,58 +1112,12 @@ async def ws_stranger(websocket: WebSocket, ticket: str = ""):
                     me.state = "ended"
                 await _send(me, {"type": "ended", "online": online_count()})
             elif mtype == "report" and partner:
-                reason = str(msg.get("reason", "other")).lower()
-                if reason not in REPORT_REASONS:
-                    reason = "other"
-                # One frame ONLY because the victim tapped Report.
-                frame = str(msg.get("frame", ""))
-                if not (frame.startswith("data:image/jpeg;base64,")
-                        and len(frame) <= 400_000):
-                    frame = ""
                 key = frozenset((me.conn_id, partner.conn_id))
-                with _lock:
-                    snapshot = [
-                        {"from": "reporter" if m["by"] == me.conn_id else "reported",
-                         "text": m["text"], "at": m["at"]}
-                        for m in list(_pair_messages.get(key, []))[-10:]]
-                    if len(_blocked) > 50000:
-                        _blocked.clear()
-                    _blocked.add(frozenset((me.anon_hash, partner.anon_hash)))
-                db = SessionLocal()
-                try:
-                    db.add(StrangerReport(
-                        reason=reason, reporter_ip_hash=me.ip_hash,
-                        partner_ip_hash=partner.ip_hash,
-                        partner_anon_hash=partner.anon_hash,
-                        frame_data=frame, status="pending",
-                        session_code=me.session_code, district=partner.district,
-                        messages_json=json.dumps(snapshot, ensure_ascii=False)))
-                    db.commit()
-                    # Escalation: 1 report=24h video ban, 2=7d, 3=permanent.
-                    # Automatic bans follow the device, never the IP: BD mobile
-                    # carriers put thousands of people behind one IP (CGNAT).
-                    # An admin's reviewed ban still covers IP + device.
-                    total = (db.query(StrangerReport)
-                             .filter(StrangerReport.partner_anon_hash
-                                     == partner.anon_hash,
-                                     StrangerReport.status != "dismissed").count())
-                    if total >= 3:
-                        db.add(StrangerBan(ip_hash="",
-                                           anon_hash=partner.anon_hash,
-                                           kind="full", expires_at=None))
-                    elif total == 2:
-                        db.add(StrangerBan(
-                            ip_hash="", anon_hash=partner.anon_hash,
-                            kind="video",
-                            expires_at=now() + timedelta(days=7)))
-                    else:
-                        db.add(StrangerBan(
-                            ip_hash="", anon_hash=partner.anon_hash,
-                            kind="video",
-                            expires_at=now() + timedelta(hours=24)))
-                    db.commit()
-                finally:
-                    db.close()
+                snapshot = [{"from": "reporter" if m["by"] == me.conn_id else "reported",
+                             "text": m["text"], "at": m["at"]}
+                            for m in list(_pair_messages.get(key, []))[-10:]]
+                file_report(me, partner, str(msg.get("reason", "other")),
+                            str(msg.get("frame", "")), snapshot, me.session_code, partner.district)
                 await _send(me, {"type": "reported",
                                  "message": "🆘 Admin-কে পাঠানো হয়েছে"})
                 await _end_pair(me, reason="reported")
@@ -1200,19 +1272,7 @@ async def ws_stranger(websocket: WebSocket, ticket: str = ""):
             elif mtype == "reconnect_request" and partner and me.state == "chatting":
                 me.reconnect_vote = True
                 if partner.reconnect_vote:
-                    with _lock:
-                        for k in [k for k, v in _reconnect.items()
-                                  if v < time.time()]:
-                            _reconnect.pop(k, None)
-                        code = ""
-                        for _ in range(50):
-                            cand = f"{secrets.randbelow(10000):04d}"
-                            if hash_token("reconnect:" + cand) not in _reconnect:
-                                code = cand
-                                break
-                        if code:
-                            _reconnect[hash_token("reconnect:" + code)] = \
-                                time.time() + 24 * 3600
+                    code = make_reconnect_code()
                     me.reconnect_vote = partner.reconnect_vote = False
                     if code:
                         await _send(me, {"type": "reconnect_code", "code": code})
@@ -1246,6 +1306,15 @@ async def ws_stranger(websocket: WebSocket, ticket: str = ""):
                     me.game_choice = partner.game_choice = ""
                 else:
                     await _send(me, {"type": "game_waiting"})
+            elif mtype == "mirror_give":
+                target, me.mirror_for = me.mirror_for, ""
+                from .social import give_word
+                if give_word(target, str(msg.get("word", ""))):
+                    await _send(me, {"type": "mirror_given"})
+            elif partner and me.state == "chatting" and await play.handle(
+                    me, partner, msg, _send,
+                    lambda t: contains_contact_info(t) or contains_harassment(t)):
+                pass
             elif mtype == "vibe_start" and partner and me.state == "chatting":
                 vibe = me.shared.get("vibe")
                 if not vibe or len(vibe["answers"]) == 2:
@@ -1278,6 +1347,10 @@ async def ws_stranger(websocket: WebSocket, ticket: str = ""):
                 # Declined: requester consent resets, text chat continues.
                 partner.video_consent = False
                 await _send(partner, {"type": "video_declined"})
+            elif mtype == "video_cancel" and partner and not (
+                    me.video_consent and partner.video_consent):
+                me.video_consent = False
+                await _send(partner, {"type": "video_cancelled"})
             elif mtype == "video_request" and partner and me.state == "chatting":
                 # Asking is not consent: camera stays off until BOTH allow.
                 await _send(partner, {"type": "video_request"})
@@ -1286,20 +1359,32 @@ async def ws_stranger(websocket: WebSocket, ticket: str = ""):
                 if me.video_banned or partner.video_banned:
                     await _send(me, {"type": "video_banned"})
                     continue
+                if me.video_consent and partner.video_consent:
+                    continue  # already on a call
                 me.video_consent = True
                 if partner.video_consent:
-                    # Both accepted: light blur for ~3s, then clear.
-                    # First accepter creates the WebRTC offer.
-                    _reset_reveal(me, partner)
-                    me.reveal_started = partner.reveal_started = time.time()
-                    await _send(me, {"type": "video_start", "initiator": False,
-                                     "iceServers": _ice_servers()})
-                    await _send(partner, {"type": "video_start", "initiator": True,
-                                          "iceServers": _ice_servers()})
-                    await _push_reveal(me, partner)
+                    # The caller picked audio or video; first caller makes the offer.
+                    await start_call(me, partner, partner.call_mode)
                 else:
-                    await _send(me, {"type": "video_waiting"})
-                    await _send(partner, {"type": "video_request"})
+                    me.call_mode = "audio" if msg.get("mode") == "audio" else "video"
+                    await _send(me, {"type": "video_waiting", "mode": me.call_mode})
+                    await _send(partner, {"type": "video_request", "mode": me.call_mode})
+            elif mtype in ("cam_request", "cam_accept", "cam_decline", "call_state") and \
+                    partner and me.video_consent and partner.video_consent:
+                if mtype == "cam_request":
+                    me.shared["cam_from"] = me.conn_id
+                    await _send(partner, {"type": "cam_request"})
+                elif mtype == "cam_accept":
+                    # audio -> video only after the other side really asked
+                    if me.shared.pop("cam_from", "") == partner.conn_id:
+                        for u in (me, partner):
+                            await _send(u, {"type": "cam_start"})
+                elif mtype == "cam_decline":
+                    me.shared.pop("cam_from", None)
+                    await _send(partner, {"type": "cam_declined"})
+                else:
+                    await _send(partner, {"type": "call_state", "mic": bool(msg.get("mic")),
+                                          "cam": bool(msg.get("cam"))})
             elif mtype == "video_reblur" and partner and \
                     me.video_consent and partner.video_consent:
                 _reset_reveal(me, partner)

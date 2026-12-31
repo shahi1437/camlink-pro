@@ -169,7 +169,7 @@ def test_v11_pages_have_new_features():
     guest = client.get("/join/abc").text
     for marker in ["switchCamera", "toggleTorch", "recording", "setLang", "chat"]:
         assert marker in guest, marker
-    assert client.get("/health").json() == {"ok": True, "version": "3.5.0"}
+    assert client.get("/health").json() == {"ok": True, "version": "4.0.0"}
 
 def test_default_expiry_is_10_minutes():
     from datetime import datetime
@@ -570,7 +570,7 @@ def test_v141_admin_mail_diagnostic_no_secrets(monkeypatch):
     assert r.status_code == 200, r.text
     d = r.json()
     assert d["mail_provider"] == "resend" and d["mail_configured"] is True
-    assert d["version"] == "3.5.0" and d["otp_enabled"] is False
+    assert d["version"] == "4.0.0" and d["otp_enabled"] is False
     assert "re_do-not-leak" not in r.text
 
 
@@ -793,7 +793,7 @@ def test_v200_stats_config_health_og_pwa():
     assert d["permission_counts"].get("camera", 0) >= 1
     assert client.get("/api/stats").status_code == 401
     health = client.get("/health").json()
-    assert health == {"ok": True, "version": "3.5.0"}
+    assert health == {"ok": True, "version": "4.0.0"}
     cfg = client.get("/api/config").json()
     assert cfg["max_guests"] == 3 and "db" not in cfg
     # OG invite preview carries owner + title, no token leak beyond the URL itself
@@ -1106,7 +1106,7 @@ def test_v320_home_is_chat_owner_secondary():
     assert owner.status_code == 200 and "Owner Login" in owner.text
     assert "▶️ Start" not in owner.text  # no separate stranger card
     assert client.get("/stranger").status_code == 200  # alias still works
-    assert client.get("/health").json()["version"] == "3.5.0"
+    assert client.get("/health").json()["version"] == "4.0.0"
 
 def test_v320_reaction_icebreaker_game_and_video_decline():
     seed_trust("uni-a"); seed_trust("uni-b")
@@ -1424,7 +1424,7 @@ def test_v343_video_visible_light_blur_and_signaling():
     assert reveal_level(u) == 1.0  # fully clear, no trust cap
     u.reveal_started = _t.time()
     assert reveal_level(u) < 0.2
-    home = client.get("/").text
+    home = client.get("/").text + client.get("/static/call.js").text
     # remote visible: muted autoplay + playsinline + unmute fallback + PiP
     assert 'id="remoteVideo" autoplay playsinline muted' in home
     assert "unmuteBtn" in home and "remote-tile" in home and "local-tile" in home
@@ -1462,7 +1462,7 @@ def test_v344_user_feedback_flow():
                    "setFeedbackRating", "setFeedbackCategory", "submitFeedback",
                    "maybePromptFeedback", "after_chat", "💬 মতামত"):
         assert marker in home, marker
-    assert client.get("/health").json()["version"] == "3.5.0"
+    assert client.get("/health").json()["version"] == "4.0.0"
     # validation: rating range, category allowlist, honeypot
     assert client.post("/api/feedback", json={"rating": 0}).status_code == 422
     assert client.post("/api/feedback", json={"rating": 6}).status_code == 422
@@ -1661,3 +1661,211 @@ def test_v350_share_assets():
     for name in ("og.png", "icon-192.png", "icon-512.png", "fun.js"):
         assert client.get("/static/" + name).status_code == 200, name
     assert "/static/og.png" in client.get("/").text  # SVG previews do not render on social apps
+
+
+# ---------- v4.0.0 ----------
+def ws_join(**body):
+    r = join_raw(body)
+    assert r.status_code == 200, r.text
+    return client.websocket_connect(f"/ws/stranger?ticket={r.json()['ticket']}")
+
+def test_v400_gender_and_district_filters():
+    assert join_raw({"anon_id": "gen-x", "seek": "f"}).status_code == 422  # say who you are first
+    assert join_raw({"anon_id": "gen-x", "gender": "z"}).status_code == 422
+    with ws_join(anon_id="gen-boy", gender="m", seek="f") as boy:
+        recv_until(boy, "waiting")
+        with ws_join(anon_id="gen-boy2", gender="m") as boy2, ws_join(anon_id="gen-none", gender="", mood="gan", campus="du", campus_only=True) as unknown:
+            recv_until(boy2, "waiting"); recv_until(unknown, "waiting")
+            with ws_join(anon_id="gen-girl", gender="f", seek="m", want_district="sylhet") as girl:
+                recv_until(girl, "waiting")  # wants Sylhet, boy never said Sylhet
+                with ws_join(anon_id="gen-syl", gender="m", seek="f", district="sylhet") as syl:
+                    m = recv_until(girl, "matched"); recv_until(syl, "matched")
+                    assert "gender" not in json_dumps(m)  # never revealed
+    assert "gender" not in json_dumps(client.get("/api/stranger/stats").json())
+
+def json_dumps(x):
+    import json
+    return json.dumps(x)
+
+def test_v400_ride_stations_fog_and_exit(monkeypatch):
+    import app.play as play, app.stranger as st
+    monkeypatch.setattr(play, "STATION_GAP", 1)
+    monkeypatch.setattr(st, "ADDA_SECONDS", 4)
+    ta, tb = (join_raw({"anon_id": f"ride-{x}", "district": d}).json()["ticket"] for x, d in (("a", "sylhet"), ("b", "khulna")))
+    with client.websocket_connect(f"/ws/stranger?ticket={ta}") as a:
+        recv_until(a, "waiting")
+        with client.websocket_connect(f"/ws/stranger?ticket={tb}") as b:
+            m = recv_until(a, "matched"); recv_until(b, "matched")
+            assert len(m["ride"]["stations"]) == 6
+            a.send_json({"type": "chat", "text": "hi"}); b.send_json({"type": "chat", "text": "ho"})
+            recv_until(a, "exit_ask"); recv_until(b, "exit_ask")
+            a.send_json({"type": "exit_vote", "together": True}); recv_until(a, "exit_saved")
+            b.send_json({"type": "exit_vote", "together": True}); recv_until(b, "exit_saved")
+            assert recv_until(a, "station")["name"]
+            pa, pb = recv_until(a, "partner_left"), recv_until(b, "partner_left")
+            assert pa["reason"] == "timer" and len(pa["code"]) == 4 and pa["code"] == pb["code"]
+            recv_until(a, "mirror_ask")
+            a.send_json({"type": "mirror_give", "word": "bad word"})  # not in the list, chance used
+            recv_until(b, "mirror_ask"); b.send_json({"type": "mirror_give", "word": "mojar"})
+            recv_until(b, "mirror_given")
+    assert client.post("/api/mirror", json={"anon_id": "ride-a"}).json() == {
+        "words": [{"label": "😂 মজার", "count": 1}], "total": 1}
+    d = client.get("/api/map").json()
+    assert ["khulna", "sylhet", 1] in d["today"] and ["sylhet", 1] in d["rank"]
+
+def test_v400_exit_vote_stays_secret(monkeypatch):
+    import app.stranger as st
+    monkeypatch.setattr(st, "ADDA_SECONDS", 3)
+    with pair("solo-exit") as (a, b):
+        recv_until(a, "exit_ask"); recv_until(b, "exit_ask")
+        a.send_json({"type": "exit_vote", "together": True}); recv_until(a, "exit_saved")
+        m = recv_until(b, "partner_left")
+        assert m["code"] == "" and "together" not in m
+
+def test_v400_mission_mystery_dialect_mask_envelope():
+    from app import play, stranger as st
+    assert play.says("ajke khub Bristi hocche", "বৃষ্টি") and play.says("বৃষ্টি হচ্ছে", "বৃষ্টি")
+    assert not play.says("category", "বিড়াল") and not play.says("seat", "সমুদ্র")
+    for m in play.MYSTERIES:
+        assert len(m["options"]) == 4 and len(m["clues"]) == 2 and 0 <= m["answer"] <= 3
+    with pair("play400", {"district": "bogura", "mood": "gan"}, {"district": "feni", "mood": "gan"}) as (a, b):
+        a.send_json({"type": "mission_new"})
+        word = recv_until(a, "mission")["word"]; recv_until(b, "mission_hint")
+        b.send_json({"type": "chat", "text": "accha " + play.MISSIONS[word][0]})
+        assert recv_until(a, "mission_end")["result"] == "won"
+        assert recv_until(b, "mission_end")["result"] == "tricked"
+        b.send_json({"type": "mission_new"}); word = recv_until(b, "mission")["word"]
+        a.send_json({"type": "mission_guess"}); assert word in recv_until(a, "mission_options")["options"]
+        a.send_json({"type": "mission_guess", "word": word})
+        assert recv_until(a, "mission_guessed")["right"] is True
+        assert recv_until(b, "mission_end")["result"] == "caught"
+        a.send_json({"type": "mystery_start"})
+        qa, qb = recv_until(a, "mystery"), recv_until(b, "mystery")
+        case = next(m for m in play.MYSTERIES if m["q"] == qa["q"])
+        assert {qa["clue"], qb["clue"]} == set(case["clues"])
+        a.send_json({"type": "mystery_answer", "pick": case["answer"]}); recv_until(a, "mystery_wait")
+        b.send_json({"type": "mystery_answer", "pick": (case["answer"] + 1) % 4})
+        assert recv_until(a, "mystery_result")["solved"] is False
+        a.send_json({"type": "dialect_start"}); recv_until(a, "dialect"); recv_until(b, "dialect")
+        a.send_json({"type": "dialect_answer", "pick": 0}); recv_until(a, "dialect_wait")
+        b.send_json({"type": "dialect_answer", "pick": 0})
+        r = recv_until(a, "dialect_result"); assert r["me"] == r["partner"]
+        # mask: nothing opens on one vote
+        a.send_json({"type": "mask_vote"}); recv_until(a, "mask_wait")
+        a.send_json({"type": "mask_vote"}); recv_until(a, "mask_wait")
+        b.send_json({"type": "mask_vote"})
+        m = recv_until(a, "mask"); assert m["level"] == 1 and m["mood"] == "gan" and m["district"] == ""
+        for level in (2, 3):
+            a.send_json({"type": "mask_vote"}); recv_until(a, "mask_wait")
+            b.send_json({"type": "mask_vote"}); m = recv_until(a, "mask")
+            assert m["level"] == level and m["district"] == "feni"
+        assert recv_until(a, "video_start")["mode"] == "audio"
+        a.send_json({"type": "envelope_write", "text": "amar number 01712345678"}); recv_until(a, "filtered")
+        a.send_json({"type": "envelope_write", "text": "bhalo thakben"}); recv_until(b, "envelope_ask")
+        b.send_json({"type": "envelope_write", "text": "apnio"})
+        code = recv_until(a, "envelope_sealed")["code"]
+        assert recv_until(b, "envelope_sealed")["code"] == code
+    r = client.post("/api/envelope", json={"code": code.lower()}).json()
+    assert r == {"open": False, "days_left": 30}
+    assert client.post("/api/envelope", json={"code": "NOPE"}).status_code == 404
+    from app.db import SessionLocal
+    from app.models import Envelope, now as _now
+    db = SessionLocal(); db.query(Envelope).update({"open_at": _now()}); db.commit(); db.close()
+    assert client.post("/api/envelope", json={"code": code}).json()["letters"] == ["bhalo thakben", "apnio"]
+
+def test_v400_audio_call_and_camera_upgrade_needs_consent():
+    with pair("call400") as (a, b):
+        a.send_json({"type": "video_allow", "mode": "audio"})
+        assert recv_until(b, "video_request")["mode"] == "audio"
+        a.send_json({"type": "video_cancel"}); recv_until(b, "video_cancelled")
+        b.send_json({"type": "video_allow"})  # late accept becomes a new call request, not a call
+        recv_until(b, "video_waiting"); recv_until(a, "video_request")
+        b.send_json({"type": "video_cancel"}); recv_until(a, "video_cancelled")
+        a.send_json({"type": "video_allow", "mode": "audio"}); recv_until(b, "video_request")
+        b.send_json({"type": "video_allow"})
+        assert recv_until(a, "video_start")["mode"] == "audio" and recv_until(b, "video_start")["initiator"] is False
+        b.send_json({"type": "cam_accept"})  # nobody asked: ignored
+        b.send_json({"type": "call_state", "mic": False, "cam": False})
+        assert recv_until(a, "call_state")["mic"] is False
+        a.send_json({"type": "cam_request"}); recv_until(b, "cam_request")
+        b.send_json({"type": "cam_accept"}); recv_until(a, "cam_start"); recv_until(b, "cam_start")
+
+def test_v400_chirkut_flow_and_moderation():
+    def post(path, who, **kw): return client.post("/api/" + path, json={"anon_id": who, **kw})
+    assert post("notes/draw", "nt-a").json()["note"] is None
+    assert post("notes", "nt-a", text="call 01712345678").status_code == 422
+    assert post("notes", "nt-a", text="aj khub eka lagche", district="dhaka").status_code == 200
+    assert post("notes/draw", "nt-a").json()["note"] is None  # never my own
+    n = post("notes/draw", "nt-b").json()["note"]
+    assert n["text"] == "aj khub eka lagche" and post("notes/draw", "nt-c").json()["note"] is None  # reserved
+    assert post("notes/reply", "nt-c", note_id=n["id"], text="hey").status_code == 409
+    assert post("notes/reply", "nt-b", note_id=n["id"], text="ami achi").status_code == 200
+    assert post("notes/unread", "nt-a").json()["unread"] == 1
+    mine = post("notes/mine", "nt-a").json()["notes"][0]
+    assert mine["reply"] == "ami achi" and mine["new"] is True
+    assert post("notes/unread", "nt-a").json()["unread"] == 0
+    assert post("content/report", "nt-c", kind="note", id=n["id"]).status_code == 404  # outsiders cannot
+    assert post("content/report", "nt-a", kind="note", id=n["id"]).status_code == 200
+    assert post("notes/mine", "nt-a").json()["notes"] == []
+
+def test_v400_radio_and_words_need_admin():
+    from app.ratelimit import _hits
+    _hits.clear()  # earlier tests used up the shared step-up limit
+    import base64
+    from app.db import SessionLocal
+    from app.models import RadioClip, now as _now
+    good = "data:audio/webm;codecs=opus;base64," + base64.b64encode(b"x" * 900).decode()
+    def send(**kw): return client.post("/api/radio", json={"anon_id": "radio-a", "title": "chader golpo", **kw})
+    assert send(data="data:text/html;base64,PHNjcmlwdD4=").status_code == 422
+    assert send(data=good).status_code == 200
+    assert client.post("/api/dialect", json={"anon_id": "radio-a", "word": "হুদাই", "region": "dhaka", "meaning": "অকারণে"}).status_code == 200
+    assert client.get("/api/admin/content").status_code == 401
+    boss = owner_headers("shahidurrahmanshahi706@gmail.com")
+    q = client.get("/api/admin/content", headers=boss).json()
+    clip, word = q["clips"][0], q["words"][0]
+    body = {"kind": "clip", "id": clip["id"], "approve": True}
+    assert client.post("/api/admin/content", headers=boss, json=body).status_code == 403  # step-up
+    su = admin_stepup(boss)
+    assert client.post("/api/admin/content", headers=su, json=body).status_code == 200
+    assert client.post("/api/admin/content", headers=su, json={"kind": "word", "id": word["id"], "approve": True}).status_code == 200
+    assert client.get("/api/radio").json()["clips"] == []  # airs at midnight
+    db = SessionLocal(); db.query(RadioClip).update({"air_at": _now()}); db.commit(); db.close()
+    assert client.get(f"/api/radio/{clip['id']}").json()["data"] == good
+    qs = client.get("/api/dialect").json()["questions"]
+    assert len(qs) == 5 and all(len(set(x["options"])) == 4 for x in qs)
+
+def test_v400_loadshedding_once_a_night():
+    from datetime import datetime, timedelta, timezone
+    from app.social import DHAKA, loadshedding
+    for day in range(1, 15):
+        noon = datetime(2027, 1, day, 12, tzinfo=DHAKA)
+        on = [i for i in range(0, 24 * 60) if loadshedding(noon + timedelta(minutes=i, seconds=30))["on"]]
+        assert len(on) == 10 and on[-1] - on[0] == 9 and 9 * 60 <= on[0] <= 11 * 60 + 21
+    d = client.get("/api/pulse").json()
+    assert set(d["loadshedding"]) == {"on", "left"}  # the time itself is never leaked
+
+def test_v400_tong_group():
+    def sit(who, extra=""):
+        t = join_raw({"anon_id": who}).json()["ticket"]
+        return client.websocket_connect(f"/ws/tong?ticket={t}{extra}")
+    with sit("tg-a", "&private=1") as a:
+        table = recv_until(a, "tong_table"); code = table["code"]
+        assert table["public"] is False and len(table["members"]) == 1
+        with sit("tg-x", "&room=ZZZZZZ") as x:
+            assert recv_until(x, "tong_error")["reason"] == "missing"
+        with sit("tg-p") as p:
+            assert recv_until(p, "tong_table")["code"] != code  # private stays private
+        with sit("tg-b", "&room=" + code) as b, sit("tg-c", "&room=" + code) as c:
+            ids = [recv_until(w, "tong_table")["you"] for w in (b, c)]
+            b.send_json({"type": "chat", "text": "ki khobor"})
+            assert recv_until(a, "tong_chat") == {"type": "tong_chat", "from": ids[0], "text": "ki khobor"}
+            b.send_json({"type": "chat", "text": "01712345678"}); recv_until(b, "filtered")
+            b.send_json({"type": "video_join"}); assert recv_until(b, "tong_video")["peers"] == []
+            a.send_json({"type": "offer", "to": ids[0], "sdp": "x"})  # not on video: dropped
+            a.send_json({"type": "video_join"}); assert recv_until(a, "tong_video")["peers"] == [ids[0]]
+            a.send_json({"type": "offer", "to": ids[0], "sdp": "real"})
+            assert recv_until(b, "offer")["sdp"] == "real"
+            a.send_json({"type": "report", "id": ids[0]}); recv_until(a, "tong_reported")
+            c.send_json({"type": "report", "id": ids[0]}); recv_until(c, "tong_reported")
+            assert recv_until(b, "tong_error")["reason"] == "removed"
+    assert client.get("/api/pulse").json()["tong"] == {"tables": 0, "people": 0}

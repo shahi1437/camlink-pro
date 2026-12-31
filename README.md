@@ -1,4 +1,13 @@
-# আড্ডামেলা (AddaMela) v3.5.0
+# আড্ডামেলা (AddaMela) v4.0.0
+
+## v4.0.0
+- **কাকে চাই:** ছেলে/মেয়ে আর জেলা filter (দুই দিক থেকেই মিলতে হয়; পরিচয় user নিজে বলে, যাচাই হয় না)
+- **☕ টং দোকান:** ৬ জনের group chat, ৪ জনের video, private table link `/?room=CODE`
+- **Call:** voice + video, mic/camera/flip, timer, network মান, নিজে থেকে reconnect
+- **১১টা feature:** রাতের ট্রেন, চিরকুট, আড্ডার মানচিত্র, গোপন মিশন, আধখানা রহস্য, মুখোশ, লোডশেডিং, অচেনার চোখে আমি, ভাষার লড়াই, মাঝরাতের রেডিও, ৩০ দিনের খাম
+- লোডশেডিং দেখতে: `/?demo=loadshedding`
+- Radio clip আর নতুন শব্দ admin panel-এর 🗂️ Content tab-এ approve করতে হয়
+- চিরকুট, মানচিত্র, আয়না, খাম টিকিয়ে রাখতে Postgres `DATABASE_URL` লাগবে (নিচে Free Postgres setup)
 
 > v3.5.0: **fun layer + bug fix**
 > - নতুন: 🔥 আজকের তর্ক (দৈনিক poll, শুধু আসল ভোট), 🎭 personality quiz + share card, 💞 Vibe Match, ⭕ কাটাকুটি, match হলে শব্দ + tab title, WhatsApp/Facebook-এ PNG preview।

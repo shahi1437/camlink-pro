@@ -27,6 +27,7 @@
 <nav class="admin-tabs">
 <button data-tab="live" class="sel" onclick="showTab('live',this)">📡 Live</button>
 <button data-tab="reports" onclick="showTab('reports',this)">🆘 Reports <span id="repBadge"></span></button>
+<button data-tab="content" onclick="showTab('content',this)">🗂️ Content <span id="ctBadge"></span></button>
 <button data-tab="users" onclick="showTab('users',this)">👥 Users</button>
 <button data-tab="charts" onclick="showTab('charts',this)">📊 Charts</button>
 <button data-tab="feedback" onclick="showTab('feedback',this)">💬 Feedback <span id="fbBadge"></span></button>
@@ -52,6 +53,8 @@
 <div id="reportList"></div></div>
 <div class="card"><h3>🚫 Bans</h3><div id="banList"></div></div>
 </section>
+
+<section id="tab-content" hidden><div class="card"><h3>📻 Voice · 🗣️ শব্দ · 📜 report হওয়া চিরকুট</h3><p><small>Approve না করলে voice আর শব্দ কেউ দেখবে না। Voice approve করলে পরের রাত ১২টায় বাজবে।</small></p><div id="contentList"></div></div></section>
 
 <section id="tab-users" hidden>
 <div class="card"><div class="admin-toolbar">
@@ -114,8 +117,8 @@ document.documentElement.dataset.theme=n;localStorage.setItem("camlink_theme",n)
 $("themeBtn").textContent=n==="light"?"🌙":"☀️"}
 $("themeBtn").textContent=document.documentElement.dataset.theme==="light"?"🌙":"☀️";
 function showTab(name,btn){document.querySelectorAll(".admin-tabs button").forEach(b=>b.classList.toggle("sel",b===btn));
-if(name==="feedback")loadFeedback();
-["live","reports","users","charts","feedback","audit","control"].forEach(t=>$("tab-"+t).hidden=t!==name)}
+if(name==="feedback")loadFeedback();if(name==="content")loadContent();
+["live","reports","content","users","charts","feedback","audit","control"].forEach(t=>$("tab-"+t).hidden=t!==name)}
 async function api(path,opts){const ctrl=new AbortController();const timer=setTimeout(()=>ctrl.abort(),75000);
 try{const r=await fetch(path,{cache:"no-store",signal:ctrl.signal,...(opts||{})});
 const d=await r.json().catch(()=>({}));return{r,d}}finally{clearTimeout(timer)}}
@@ -140,6 +143,7 @@ async function loadAdmin(){ // only 401 above clears it: network/5xx keep saved 
 }
 function render(){const d=DATA,l=d.live||d.stranger||{},h=d.health||{};
  $("repBadge").textContent=d.reports_pending?`(${d.reports_pending})`:"";
+ $("ctBadge").textContent=d.content_pending?`(${d.content_pending})`:"";
  $("fbBadge").textContent=d.feedback_total?`(${d.feedback_total})`:"";
  const stat=(v,label,cls)=>`<div class="stat ${cls||""}"><b>${esc(v)}</b><span>${esc(label)}</span></div>`;
  $("liveStats").innerHTML=stat(l.online??0,"🟢 Online","live-stat")+stat(l.waiting??0,"⏳ Waiting")
@@ -184,7 +188,7 @@ async function loadReports(){const q=encodeURIComponent($("repQ").value),st=$("r
   <b>#${x.id}</b> <span class="badge ${x.status==="pending"?"warn":"info"}">${esc(x.status)}</span>
   ${esc(x.reason)} · ${fmt(x.at)} · code ${esc(x.session_code)} · জেলা ${esc(x.district)||"—"}<br>
   ${x.frame?`<img src="${x.frame}" alt="report frame">`:""}
-  <div class="report-msgs">${(x.messages||[]).map(m=>`<div>${m.from==="reported"?"🚩 <b>অভিযুক্ত:</b> ":m.from==="reporter"?"<b>অভিযোগকারী:</b> ":""}${esc(m.text)}</div>`).join("")||"—"}</div>
+  <div class="report-msgs">${(x.messages||[]).map(m=>`<div>${m.from==="reported"?"🚩 <b>অভিযুক্ত:</b> ":m.from==="reporter"?"<b>অভিযোগকারী:</b> ":m.from==="other"?"অন্য কেউ: ":""}${esc(m.text)}</div>`).join("")||"—"}</div>
   <button class="red" onclick="reportAction('stranger-ban',${x.id})">🚫 Ban</button>
   <button class="ghost" onclick="reportAction('stranger-unban',${x.id})">✅ Unban</button>
   <button class="ghost" onclick="reportAction('stranger-dismiss',${x.id})">Dismiss</button></div>`).join("")
@@ -206,6 +210,12 @@ async function sensitive(path,body){ // OTP step-up, then retry once
 async function reportAction(kind,id){await sensitive("/api/admin/"+kind,{report_id:id});loadAdmin()}
 async function removeBan(id){await sensitive("/api/admin/ban-remove",{ban_id:id});loadAdmin()}
 
+async function loadContent(){const{r,d}=await api("/api/admin/content");if(!r.ok)return;
+ const row=(kind,x,html)=>`<div class="report-card">${html}<br><button class="green" onclick="decide('${kind}',${x.id},true)">✅ Approve</button> <button class="red" onclick="decide('${kind}',${x.id},false)">🗑️ মুছুন</button></div>`;
+ $("contentList").innerHTML=d.clips.map(x=>row("clip",x,`📻 <b>${esc(x.title)}</b> ${x.status==="hidden"?"🚩 report হয়েছে":""}<br><audio controls src="${esc(x.data)}"></audio>`)).join("")
+  +d.words.map(x=>row("word",x,`🗣️ <b>${esc(x.word)}</b> = ${esc(x.meaning)} <small>(${esc(x.region)})</small>`)).join("")
+  +d.notes.map(x=>row("note",x,`📜 ${esc(x.text)}${x.reply?`<br>↳ ${esc(x.reply)}`:""}`)).join("")||"অপেক্ষায় কিছু নাই"}
+async function decide(kind,id,approve){await sensitive("/api/admin/content",{kind,id,approve});loadContent();loadAdmin()}
 const FB_CATS={problem:"🐞 সমস্যা",video:"📹 Video",chat:"💬 Chat",
 safety:"🛡️ Safety",suggestion:"💡 পরামর্শ",other:"অন্য"};
 async function loadFeedback(){const q=encodeURIComponent($("fbQ").value);

@@ -25,7 +25,7 @@ from .mailer import (mail_configured, mail_provider, send_otp_email,
 log = logging.getLogger(__name__)
 from .ratelimit import rate_limit, rate_limit_key, client_ip_from
 
-VERSION = "3.5.0"
+VERSION = "4.0.0"
 MAX_GUESTS = 3  # one invite link, up to 3 consented guests at once
 
 def otp_enabled() -> bool:
@@ -131,7 +131,11 @@ from .site_settings import get_settings, save_settings
 from fastapi.middleware.gzip import GZipMiddleware
 app.add_middleware(GZipMiddleware, minimum_size=500)  # fast loading
 from .fun import router as _fun_router
+from . import social as _social
+from .tong import router as _tong_router
 app.include_router(_fun_router)
+app.include_router(_social.router)
+app.include_router(_tong_router)  # before /ws/{sid}
 app.include_router(_stranger_router)  # v3.2.0 unified stranger chat = home (/), /stranger alias
 
 # live websocket peers: session_id -> {peer_key: (websocket, loop)}
@@ -1085,6 +1089,7 @@ def admin_overview(_admin=Depends(require_admin), db: Session = Depends(get_db))
         "feedback_total": db.query(UserFeedback).count(),
         "feedback_average": (round(float(db.query(func.avg(UserFeedback.rating)).scalar()), 2)
                              if db.query(UserFeedback).count() else None),
+        "content_pending": sum(len(v) for v in _social.admin_queue(db).values()),
         "reports_pending": db.query(StrangerReport).filter_by(status="pending").count(),
         "reports_total": db.query(StrangerReport).count(),
         "bans_total": db.query(StrangerBan).count(),
@@ -1274,6 +1279,29 @@ def admin_feedback_delete(body: FeedbackDeleteIn, request: Request,
           detail=f"feedback #{body.feedback_id}")
     db.commit()
     return {"ok": True, "deleted": True}
+
+
+@app.get("/api/admin/content")
+def admin_content(_admin=Depends(require_admin), db: Session = Depends(get_db)):
+    """Everything users made that waits for a human: words, voices, notes."""
+    return _social.admin_queue(db)
+
+
+class ContentDecisionIn(BaseModel):
+    kind: str = Field(max_length=10)
+    id: int = Field(gt=0)
+    approve: bool
+
+
+@app.post("/api/admin/content")
+def admin_content_decide(body: ContentDecisionIn, request: Request,
+                         _admin=Depends(require_admin), db: Session = Depends(get_db)):
+    require_stepup(request, _admin)
+    if not _social.admin_decide(db, body.kind, body.id, body.approve):
+        raise HTTPException(404, "পাওয়া যায়নি")
+    audit(db, "admin_content", owner_id=_admin.id,
+          detail=f"{body.kind} #{body.id} {'approve' if body.approve else 'reject'}")
+    return {"ok": True}
 
 
 class UnbanIn(BaseModel):

@@ -167,3 +167,67 @@ class DailyVote(Base):
     day = Column(String(10), primary_key=True)
     anon_hash = Column(String(128), primary_key=True)
     choice = Column(Integer, nullable=False)
+
+
+# ---------- v4.0.0 community layer (hashed browser id only, no names) ----------
+class Note(Base):
+    """Chirkut: one stranger leaves it, exactly one other stranger answers."""
+    __tablename__ = "notes"
+    id = Column(Integer, primary_key=True)
+    anon_hash = Column(String(128), index=True, nullable=False)
+    district = Column(String(30), default="")
+    text = Column(String(300), nullable=False)
+    status = Column(String(12), default="open", index=True)  # open|answered|hidden|removed
+    taken_by = Column(String(128), default="")
+    taken_until = Column(DateTime(timezone=True), nullable=True)
+    reply = Column(String(300), default="")
+    reply_hash = Column(String(128), default="", index=True)
+    seen = Column(Boolean, default=False)
+    created_at = Column(DateTime(timezone=True), default=now)
+
+
+class DistrictLink(Base):
+    """How many real addas joined two districts on a Dhaka day (a <= b)."""
+    __tablename__ = "district_links"
+    day = Column(String(10), primary_key=True)
+    a = Column(String(30), primary_key=True)
+    b = Column(String(30), primary_key=True)
+    count = Column(Integer, default=0)
+
+
+class MirrorWord(Base):
+    __tablename__ = "mirror_words"
+    anon_hash = Column(String(128), primary_key=True)
+    word = Column(String(20), primary_key=True)
+    count = Column(Integer, default=0)
+
+
+class DialectWord(Base):
+    """User-submitted regional word; shown only after admin approval."""
+    __tablename__ = "dialect_words"
+    id = Column(Integer, primary_key=True)
+    word = Column(String(40), nullable=False)
+    region = Column(String(30), nullable=False)
+    meaning = Column(String(60), nullable=False)
+    status = Column(String(12), default="pending", index=True)
+    created_at = Column(DateTime(timezone=True), default=now)
+
+
+class RadioClip(Base):
+    """Anonymous <=20s voice; airs the midnight after admin approval."""
+    __tablename__ = "radio_clips"
+    id = Column(Integer, primary_key=True)
+    anon_hash = Column(String(128), index=True, nullable=False)
+    title = Column(String(60), default="")
+    data = Column(Text, nullable=False)
+    status = Column(String(12), default="pending", index=True)  # pending|approved|hidden
+    air_at = Column(DateTime(timezone=True), nullable=True)
+    created_at = Column(DateTime(timezone=True), default=now)
+
+
+class Envelope(Base):
+    __tablename__ = "envelopes"
+    code_hash = Column(String(128), primary_key=True)
+    letters_json = Column(Text, nullable=False)
+    open_at = Column(DateTime(timezone=True), nullable=False)
+    created_at = Column(DateTime(timezone=True), default=now)
