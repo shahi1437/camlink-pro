@@ -169,7 +169,7 @@ def test_v11_pages_have_new_features():
     guest = client.get("/join/abc").text
     for marker in ["switchCamera", "toggleTorch", "recording", "setLang", "chat"]:
         assert marker in guest, marker
-    assert client.get("/health").json() == {"ok": True, "version": "3.4.4"}
+    assert client.get("/health").json() == {"ok": True, "version": "3.5.0"}
 
 def test_default_expiry_is_10_minutes():
     from datetime import datetime
@@ -570,7 +570,7 @@ def test_v141_admin_mail_diagnostic_no_secrets(monkeypatch):
     assert r.status_code == 200, r.text
     d = r.json()
     assert d["mail_provider"] == "resend" and d["mail_configured"] is True
-    assert d["version"] == "3.4.4" and d["otp_enabled"] is False
+    assert d["version"] == "3.5.0" and d["otp_enabled"] is False
     assert "re_do-not-leak" not in r.text
 
 
@@ -793,12 +793,12 @@ def test_v200_stats_config_health_og_pwa():
     assert d["permission_counts"].get("camera", 0) >= 1
     assert client.get("/api/stats").status_code == 401
     health = client.get("/health").json()
-    assert health == {"ok": True, "version": "3.4.4"}
+    assert health == {"ok": True, "version": "3.5.0"}
     cfg = client.get("/api/config").json()
     assert cfg["max_guests"] == 3 and "db" not in cfg
     # OG invite preview carries owner + title, no token leak beyond the URL itself
     page = client.get(f"/join/{s['guest_token']}").text
-    assert "og:title" in page and "Shahidur" in page and "og.svg" in page
+    assert "og:title" in page and "Shahidur" in page and "og.png" in page
     assert "__OG_TITLE__" not in page
     # PWA: service worker + svg icons + manifest
     sw = client.get("/sw.js")
@@ -1106,7 +1106,7 @@ def test_v320_home_is_chat_owner_secondary():
     assert owner.status_code == 200 and "Owner Login" in owner.text
     assert "▶️ Start" not in owner.text  # no separate stranger card
     assert client.get("/stranger").status_code == 200  # alias still works
-    assert client.get("/health").json()["version"] == "3.4.4"
+    assert client.get("/health").json()["version"] == "3.5.0"
 
 def test_v320_reaction_icebreaker_game_and_video_decline():
     seed_trust("uni-a"); seed_trust("uni-b")
@@ -1462,7 +1462,7 @@ def test_v344_user_feedback_flow():
                    "setFeedbackRating", "setFeedbackCategory", "submitFeedback",
                    "maybePromptFeedback", "after_chat", "💬 মতামত"):
         assert marker in home, marker
-    assert client.get("/health").json()["version"] == "3.4.4"
+    assert client.get("/health").json()["version"] == "3.5.0"
     # validation: rating range, category allowlist, honeypot
     assert client.post("/api/feedback", json={"rating": 0}).status_code == 422
     assert client.post("/api/feedback", json={"rating": 6}).status_code == 422
@@ -1538,3 +1538,126 @@ def test_v344_feedback_rate_limit():
         if codes[-1] == 429:
             break
     assert 429 in codes, codes
+
+
+# ---------- v3.5.0 fixes + fun layer ----------
+from contextlib import contextmanager
+
+@contextmanager
+def pair(tag, ea=None, eb=None):
+    ta = join_raw({"anon_id": tag + "-a", **(ea or {})}).json()["ticket"]
+    tb = join_raw({"anon_id": tag + "-b", **(eb or {})}).json()["ticket"]
+    with client.websocket_connect(f"/ws/stranger?ticket={ta}") as a:
+        recv_until(a, "waiting")
+        with client.websocket_connect(f"/ws/stranger?ticket={tb}") as b:
+            recv_until(a, "matched"); recv_until(b, "matched")
+            yield a, b
+
+def test_v350_daily_poll():
+    def poll(**kw): return client.post("/api/fun/poll", json=kw)
+    d = poll(anon_id="poll-1").json()
+    assert d["voted"] is None and "percents" not in d and len(d["options"]) == 2
+    d = poll(anon_id="poll-1", choice=0).json()
+    assert d["voted"] == 0 and d["percents"] == [100, 0] and d["total"] == 1
+    assert poll(anon_id="poll-1", choice=1).json()["voted"] == 0  # one vote a day
+    d = poll(anon_id="poll-2", choice=1).json()
+    assert d["percents"] == [50, 50] and d["total"] == 2
+    assert poll(anon_id="", choice=1).status_code == 422
+    assert poll(anon_id="poll-3", choice=2).status_code == 422
+
+def test_v350_vibe_and_ttt():
+    with pair("fun350") as (a, b):
+        a.send_json({"type": "vibe_start"})
+        qa = recv_until(a, "vibe_questions")["questions"]
+        assert qa == recv_until(b, "vibe_questions")["questions"] and len(qa) == 5
+        a.send_json({"type": "vibe_answers", "answers": [0, 1]})  # malformed: ignored
+        a.send_json({"type": "vibe_answers", "answers": [0, 0, 0, 0, 0]})
+        recv_until(a, "vibe_waiting")
+        b.send_json({"type": "vibe_answers", "answers": [0, 0, 0, 1, 1]})
+        ra, rb = recv_until(a, "vibe_result"), recv_until(b, "vibe_result")
+        assert ra["score"] == rb["score"] == 60
+        assert ra["rows"][4]["me"] == rb["rows"][4]["partner"] == qa[4][0]
+        a.send_json({"type": "ttt_start"})
+        assert recv_until(a, "ttt")["your_turn"] is True
+        assert recv_until(b, "ttt")["your_turn"] is False
+        b.send_json({"type": "ttt_move", "cell": 0})  # not b's turn: ignored
+        for who, cell in ((a, 0), (b, 3), (a, 1), (b, 4), (a, 2)):
+            who.send_json({"type": "ttt_move", "cell": cell})
+            va, vb = recv_until(a, "ttt"), recv_until(b, "ttt")
+        assert va["result"] == "win" and vb["result"] == "lose" and va["line"] == [0, 1, 2]
+        a.send_json({"type": "ttt_start"})  # rematch: loser starts
+        assert recv_until(a, "ttt")["your_turn"] is False
+
+def test_v350_reports_never_ban_a_shared_ip():
+    for i in range(3):  # three different people behind one carrier IP
+        with pair(f"cgnat{i}") as (a, b):
+            a.send_json({"type": "report", "reason": "spam"}); recv_until(a, "reported")
+    assert join_raw({"anon_id": "innocent-neighbour"}).status_code == 200
+
+def test_v350_report_says_who_wrote_what():
+    import json
+    from app.main import SessionLocal
+    from app.models import StrangerReport
+    with pair("rep350") as (a, b):
+        a.send_json({"type": "chat", "text": "ami victim"}); recv_until(b, "chat")
+        b.send_json({"type": "chat", "text": "ami kharap"}); recv_until(a, "chat")
+        a.send_json({"type": "report", "reason": "abuse"}); recv_until(a, "reported")
+    db = SessionLocal()
+    row = db.query(StrangerReport).order_by(StrangerReport.id.desc()).first(); db.close()
+    assert [(m["from"], m["text"]) for m in json.loads(row.messages_json)] == [
+        ("reporter", "ami victim"), ("reported", "ami kharap")]
+    assert join_raw({"anon_id": "rep350-b"}).json()["chats_completed"] == 0  # no trust for abuse
+
+def test_v350_harassment_word_boundary():
+    from app.stranger import contains_harassment as bad
+    assert not any(map(bad, ("I love grapes", "skyscraper", "therapeutic", "drape")))
+    assert bad("rape") and bad("KYS") and bad("you bitch")
+
+def test_v350_stop_while_waiting_leaves_queue():
+    ta = join_raw({"anon_id": "ghost-a"}).json()["ticket"]
+    tb = join_raw({"anon_id": "ghost-b"}).json()["ticket"]
+    with client.websocket_connect(f"/ws/stranger?ticket={ta}") as a:
+        recv_until(a, "waiting"); a.send_json({"type": "end"}); recv_until(a, "ended")
+        with client.websocket_connect(f"/ws/stranger?ticket={tb}") as b:
+            recv_until(b, "waiting")  # must not be paired with someone who stopped
+
+def test_v350_mood_relaxes_after_wait(monkeypatch):
+    import app.stranger as st
+    ta = join_raw({"anon_id": "relax-a", "mood": "gan"}).json()["ticket"]
+    tb = join_raw({"anon_id": "relax-b", "mood": "adda"}).json()["ticket"]
+    with client.websocket_connect(f"/ws/stranger?ticket={ta}") as a:
+        recv_until(a, "waiting")
+        with client.websocket_connect(f"/ws/stranger?ticket={tb}") as b:
+            recv_until(b, "waiting")
+            monkeypatch.setattr(st, "MOOD_WAIT", 0)
+            a.send_json({"type": "ping"})
+            recv_until(a, "matched"); recv_until(b, "matched")
+
+def test_v350_reconnect_ignores_mood_and_next_works():
+    with pair("again") as (a, b):
+        a.send_json({"type": "reconnect_request"}); recv_until(b, "reconnect_ask")
+        b.send_json({"type": "reconnect_request"})
+        code = recv_until(a, "reconnect_code")["code"]
+    with pair("again", {"reconnect_code": code, "mood": "gan"},
+              {"reconnect_code": code, "mood": "adda"}) as (a, b):
+        tc = join_raw({"anon_id": "again-c"}).json()["ticket"]
+        with client.websocket_connect(f"/ws/stranger?ticket={tc}") as c:
+            recv_until(c, "waiting")
+            a.send_json({"type": "next"})
+            recv_until(a, "matched"); recv_until(c, "matched")
+
+def test_v350_full_length_adda_counts(monkeypatch):
+    import app.stranger as st
+    monkeypatch.setattr(st, "ADDA_SECONDS", 2)
+    with pair("timer350") as (a, b):
+        a.send_json({"type": "chat", "text": "hi"}); recv_until(b, "chat")
+        b.send_json({"type": "chat", "text": "ho"}); recv_until(a, "chat")
+        assert recv_until(a, "partner_left")["reason"] == "timer"
+        recv_until(b, "partner_left")
+        assert not st._pair_messages  # nothing kept after a chat ends
+    assert join_raw({"anon_id": "timer350-a"}).json()["chats_completed"] == 1
+
+def test_v350_share_assets():
+    for name in ("og.png", "icon-192.png", "icon-512.png", "fun.js"):
+        assert client.get("/static/" + name).status_code == 200, name
+    assert "/static/og.png" in client.get("/").text  # SVG previews do not render on social apps

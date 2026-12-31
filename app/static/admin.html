@@ -184,7 +184,7 @@ async function loadReports(){const q=encodeURIComponent($("repQ").value),st=$("r
   <b>#${x.id}</b> <span class="badge ${x.status==="pending"?"warn":"info"}">${esc(x.status)}</span>
   ${esc(x.reason)} · ${fmt(x.at)} · code ${esc(x.session_code)} · জেলা ${esc(x.district)||"—"}<br>
   ${x.frame?`<img src="${x.frame}" alt="report frame">`:""}
-  <div class="report-msgs">${(x.messages||[]).map(m=>`<div>${esc(m.text)}</div>`).join("")||"—"}</div>
+  <div class="report-msgs">${(x.messages||[]).map(m=>`<div>${m.from==="reported"?"🚩 <b>অভিযুক্ত:</b> ":m.from==="reporter"?"<b>অভিযোগকারী:</b> ":""}${esc(m.text)}</div>`).join("")||"—"}</div>
   <button class="red" onclick="reportAction('stranger-ban',${x.id})">🚫 Ban</button>
   <button class="ghost" onclick="reportAction('stranger-unban',${x.id})">✅ Unban</button>
   <button class="ghost" onclick="reportAction('stranger-dismiss',${x.id})">Dismiss</button></div>`).join("")

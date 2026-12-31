@@ -160,3 +160,10 @@ class AuditLog(Base):
     detail = Column(Text, default="")
     ip = Column(String(80), default="")
     created_at = Column(DateTime(timezone=True), default=now)
+
+class DailyVote(Base):
+    """One vote per browser per Dhaka day; rows older than 30 days are purged."""
+    __tablename__ = "daily_votes"
+    day = Column(String(10), primary_key=True)
+    anon_hash = Column(String(128), primary_key=True)
+    choice = Column(Integer, nullable=False)

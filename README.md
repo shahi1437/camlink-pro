@@ -1,4 +1,10 @@
-# আড্ডামেলা (AddaMela) v3.4.4
+# আড্ডামেলা (AddaMela) v3.5.0
+
+> v3.5.0: **fun layer + bug fix**
+> - নতুন: 🔥 আজকের তর্ক (দৈনিক poll, শুধু আসল ভোট), 🎭 personality quiz + share card, 💞 Vibe Match, ⭕ কাটাকুটি, match হলে শব্দ + tab title, WhatsApp/Facebook-এ PNG preview।
+> - Fix: Next চাপার পর JS crash (timer/badge/icebreaker আসত না); reactions, chemistry আর “আরো থাকো” button লুকানো ছিল; খোঁজা থামালেও match হয়ে যেত; chat শেষ হওয়ার পরও camera/mic চালু থাকতে পারত; পুরো ১০ মিনিটের আড্ডা streak-এ গোনা হতো না; reconnect code-এর পর Next আটকে যেত; “grape”/“skyscraper” লিখলে strike পড়ত; report-এ কে কী লিখেছে বোঝা যেত না।
+> - Matching: mood না মিললে ১৫ সেকেন্ড পর অন্য mood-এর মানুষের সাথেও match হয় (campus/জেলা-only আগের মতোই কড়া)।
+> - Moderation: ৩ report-এর automatic ban এখন device-এ, IP-তে না (এক mobile IP-তে হাজারো user থাকে)। Admin নিজে ban করলে IP + device দুটোই।
 
 > v3.4.4: **user feedback** — landing-এ 💬 মতামত button, আর আসল chat শেষ হইলে একবার feedback popup (⭐ 1-5 rating + category: সমস্যা/Video/Chat/Safety/পরামর্শ/অন্য + লেখা)। Feedback `user_feedback` table-এ জমে, **কোনো personal data নাই** (নাম/email/anon-id/IP/session কিছুই store হয় না; লেখায় নম্বর/email থাকলে redact হয়)। Admin panel-এ নতুন **💬 Feedback tab**: মোট/গড় rating/category count, search + category/rating filter, delete (OTP step-up লাগবে)। Spam আটকাতে honeypot + 10/hour/IP rate limit।
 > v3.4.3: video-তে একে অপরকে দেখা যাচ্ছিল না — heavy Blur Reveal (28px, নতুন user-এর জন্য কখনো পুরা clear হইত না) বদলে হালকা blur শুধু প্রথম ~3 second, তারপর পুরা clear; remote video বড়, নিজের preview ছোট PiP; muted autoplay + 🔊 unmute fallback (iPhone-এ sound-সহ autoplay আটকায়); ontrack-এ stream fallback, ICE restart।

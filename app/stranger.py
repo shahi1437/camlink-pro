@@ -16,7 +16,7 @@ Anonymous text chat, no account. Safety rules:
   shares the TURN/STUN env config, handed out solely at the moment both
   strangers have consented to video.
 """
-import asyncio, json, os, random, re, secrets, threading, time
+import asyncio, json, logging, os, random, re, secrets, threading, time
 from datetime import timedelta
 from collections import deque
 from dataclasses import dataclass, field
@@ -27,11 +27,13 @@ from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 
 from .db import SessionLocal
+from . import fun
 from .models import StrangerReport, StrangerBan, StrangerTrust, now
 from .ratelimit import rate_limit, client_ip_from
 from .security import hash_ip, hash_token, new_token
 
 router = APIRouter(tags=["stranger"])
+log = logging.getLogger(__name__)
 
 MOODS = {"adda", "mon_kharap", "study_break", "gan", "hashi", "rat_jaga"}
 CAMPUSES = {"diu", "du", "buet", "nsu", "brac", "aiub", "iub", "ewu",
@@ -48,7 +50,8 @@ REPORT_REASONS = {"abuse", "spam", "sexual", "scam", "underage", "other"}
 _HARASS_RE = re.compile(
     r"(মাদারচোদ|বানচোদ|খানকি|মাগি|চুদ|কুত্তার বাচ্চা|হারামজাদা|"
     r"motherfucker|fuck you|fucking bitch|bitch|whore|slut|"
-    r"kill yourself|kys|rape|nude (pic|photo)|send nudes)", re.I)
+    # word-bounded: "grape", "therapeutic", "skyscraper" must not be strikes
+    r"kill yourself|\b(?:kys\b|rape)|nude (pic|photo)|send nudes)", re.I)
 
 
 def contains_harassment(text: str) -> bool:
@@ -144,6 +147,7 @@ DISTRICTS = {
     "sherpur": "বিভাগ: ময়মনসিংহ",
 }
 ADDA_SECONDS = 600
+MOOD_WAIT = 15
 
 DISTRICT_BOX = {  # slug: (lat_min, lat_max, lon_min, lon_max) coarse
     "dhaka": (23.57, 24.05, 90.17, 90.65),
@@ -345,7 +349,8 @@ class StrangerUser:
     state: str = "waiting"        # waiting | chatting | ended
     video_consent: bool = False
     game_choice: str = ""
-    joined_at: float = field(default_factory=time.time)
+    waiting_since: float = field(default_factory=time.time)
+    shared: dict = field(default_factory=dict)  # same object for both partners
     recent_texts: list = field(default_factory=list)  # (ts, text) bot-pattern guard
     bot_warnings: int = 0
 
@@ -401,6 +406,11 @@ async def _send(user: StrangerUser, msg: dict):
 def _compatible(a: StrangerUser, b: StrangerUser) -> bool:
     if a.conn_id == b.conn_id:
         return False
+    if frozenset((a.anon_hash, b.anon_hash)) in _blocked:
+        return False
+    if a.reconnect_hash or b.reconnect_hash:
+        # two friends holding the same code meet whatever filters they picked
+        return a.reconnect_hash == b.reconnect_hash
     # Unknown country (no CDN header, e.g. plain Render) counts as
     # possibly-BD, otherwise BD-only users could never match at all.
     # A KNOWN non-BD country is always excluded from BD-only matching.
@@ -408,9 +418,10 @@ def _compatible(a: StrangerUser, b: StrangerUser) -> bool:
         return False
     if b.scope == "bd" and a.country not in ("BD", ""):
         return False
-    if frozenset((a.anon_hash, b.anon_hash)) in _blocked:
-        return False
-    if a.mood and b.mood and a.mood != b.mood:
+    # Mood is a preference: after MOOD_WAIT seconds a real human in another
+    # mood beats an empty waiting room. Campus/district-only stay strict.
+    if a.mood and b.mood and a.mood != b.mood and \
+            time.time() - min(a.waiting_since, b.waiting_since) < MOOD_WAIT:
         return False
     if a.district_strict or b.district_strict:
         if not a.district or a.district != b.district:
@@ -418,9 +429,15 @@ def _compatible(a: StrangerUser, b: StrangerUser) -> bool:
     if a.campus_only or b.campus_only:
         if not a.campus or a.campus != b.campus:
             return False
-    if a.reconnect_hash or b.reconnect_hash:
-        return bool(a.reconnect_hash) and a.reconnect_hash == b.reconnect_hash
     return True
+
+
+def _enqueue(me: StrangerUser):
+    """Put me at the back of the queue. Caller holds _lock."""
+    me.state = "waiting"
+    if me.conn_id not in _waiting:
+        me.waiting_since = time.time()
+        _waiting.append(me.conn_id)
 
 
 def _find_partner(me: StrangerUser):
@@ -437,9 +454,10 @@ def _find_partner(me: StrangerUser):
         else candidates[0]
 
 
-async def _try_match(me: StrangerUser):
+async def _try_match(me: StrangerUser, quiet: bool = False):
     partner = None
     pair_id = secrets.token_hex(6)
+    shared: dict = {}
     with _lock:
         if me.state != "waiting":
             return
@@ -457,6 +475,7 @@ async def _try_match(me: StrangerUser):
                 u.chem_msgs = u.chem_reactions = u.chem_fast_replies = 0
                 u.last_msg_at = 0.0
                 u.story_lines = []
+                u.shared = shared
                 u.guess_district = ""
                 u.silent_vote = False
                 u.silent_until = 0.0
@@ -483,8 +502,10 @@ async def _try_match(me: StrangerUser):
         if me.reconnect_hash:
             with _lock:
                 _reconnect.pop(me.reconnect_hash, None)  # one-time code
+                # otherwise "Next" would wait forever for this same person
+                me.reconnect_hash = partner.reconnect_hash = ""
         asyncio.create_task(_adda_watch(me, partner, pair_id))
-    else:
+    elif not quiet:
         await _send(me, {"type": "waiting", "online": online_count(),
                          "queue": len(_waiting)})
 
@@ -510,17 +531,21 @@ def _count_completed(me, partner):
                     row.last_good_day = today.isoformat()
                 u.streak_days = int(row.streak_days or 0)
             db.commit()
+        except Exception:  # a DB hiccup must never leave the partner hanging
+            log.exception("trust update failed")
         finally:
             db.close()
 
 
 async def _end_pair(me: StrangerUser, notify_partner=True, reason="left"):
     """Detach me from my partner. Returns the partner (now 'ended')."""
-    _count_completed(me, _users.get(me.partner_id) if me.partner_id else None)
+    if reason not in ("reported", "blocked", "strike", "bot"):  # abuse earns no trust
+        _count_completed(me, _users.get(me.partner_id) if me.partner_id else None)
     partner = None
     with _lock:
         partner = _users.get(me.partner_id) if me.partner_id else None
         if partner:
+            _pair_messages.pop(frozenset((me.conn_id, partner.conn_id)), None)
             partner.partner_id = ""
             partner.state = "ended"
             partner.video_consent = False
@@ -579,7 +604,7 @@ async def _push_chemistry(me, partner):
 
 
 async def _adda_watch(a: StrangerUser, b: StrangerUser, pair_id: str):
-    """60-second adda: ends unless BOTH tap 'aro thako' to extend."""
+    """ADDA_SECONDS adda: ends unless BOTH tap 'aro thako' to extend."""
     while True:
         await asyncio.sleep(1)
         if a.adda_pair != pair_id or b.adda_pair != pair_id:
@@ -588,6 +613,9 @@ async def _adda_watch(a: StrangerUser, b: StrangerUser, pair_id: str):
             return
         if time.time() < a.adda_deadline:
             continue
+        _count_completed(a, b)  # a full-length adda counts for trust + streak
+        with _lock:
+            _pair_messages.pop(frozenset((a.conn_id, b.conn_id)), None)
         for u in (a, b):
             u.partner_id = ""
             u.state = "ended"
@@ -675,7 +703,10 @@ def stranger_join(body: StrangerJoinIn, request: Request):
     with _lock:
         hits = [t for t in _join_hits.get(_ip_h0, []) if time.time() - t < 600]
         hits.append(time.time()); _join_hits[_ip_h0] = hits
-    if len(hits) > 60:
+        if len(_join_hits) > 5000:  # bound memory
+            for k in [k for k, v in _join_hits.items() if time.time() - v[-1] > 600]:
+                _join_hits.pop(k, None)
+    if len(hits) > 300:  # per IP; one carrier IP is shared by many real people
         raise HTTPException(429, "একটু পরে আসুন")
     scope = "bd" if body.scope == "bd" else "world"
     mood = body.mood.strip().lower()
@@ -880,6 +911,8 @@ async def ws_stranger(websocket: WebSocket, ticket: str = ""):
                     if age > 10 * 60:
                         pong["reverify"] = True
                 await _send(me, pong)
+                if me.state == "waiting" and ts - me.waiting_since >= MOOD_WAIT:
+                    await _try_match(me, quiet=True)
             elif mtype == "chat" and partner and me.state == "chatting" and \
                     time.time() < me.silent_until:
                 await _send(me, {"type": "silent_blocked"})
@@ -934,7 +967,7 @@ async def ws_stranger(websocket: WebSocket, ticket: str = ""):
                 key = frozenset((me.conn_id, partner.conn_id))
                 with _lock:
                     _pair_messages.setdefault(key, deque(maxlen=20)).append(
-                        {"from": "me", "text": text, "at": now().isoformat()})
+                        {"by": me.conn_id, "text": text, "at": now().isoformat()})
                 await _send(partner, {"type": "chat", "text": text,
                                       "at": now().isoformat()})
                 me.chem_msgs += 1
@@ -951,13 +984,13 @@ async def ws_stranger(websocket: WebSocket, ticket: str = ""):
             elif mtype == "next":
                 await _end_pair(me, reason="next")
                 with _lock:
-                    me.state = "waiting"
-                    if me.conn_id not in _waiting:
-                        _waiting.append(me.conn_id)
+                    _enqueue(me)
                 await _try_match(me)
             elif mtype == "end":
                 await _end_pair(me, reason="end")
                 with _lock:
+                    if me.conn_id in _waiting:  # stopped while searching
+                        _waiting.remove(me.conn_id)
                     me.state = "ended"
                 await _send(me, {"type": "ended", "online": online_count()})
             elif mtype == "report" and partner:
@@ -971,7 +1004,10 @@ async def ws_stranger(websocket: WebSocket, ticket: str = ""):
                     frame = ""
                 key = frozenset((me.conn_id, partner.conn_id))
                 with _lock:
-                    snapshot = list(_pair_messages.get(key, []))[-10:]
+                    snapshot = [
+                        {"from": "reporter" if m["by"] == me.conn_id else "reported",
+                         "text": m["text"], "at": m["at"]}
+                        for m in list(_pair_messages.get(key, []))[-10:]]
                     if len(_blocked) > 50000:
                         _blocked.clear()
                     _blocked.add(frozenset((me.anon_hash, partner.anon_hash)))
@@ -985,14 +1021,16 @@ async def ws_stranger(websocket: WebSocket, ticket: str = ""):
                         session_code=me.session_code, district=partner.district,
                         messages_json=json.dumps(snapshot, ensure_ascii=False)))
                     db.commit()
-                    # Escalation: 1 report=24h video ban, 2=7d, 3=permanent
+                    # Escalation: 1 report=24h video ban, 2=7d, 3=permanent.
+                    # Automatic bans follow the device, never the IP: BD mobile
+                    # carriers put thousands of people behind one IP (CGNAT).
+                    # An admin's reviewed ban still covers IP + device.
                     total = (db.query(StrangerReport)
-                             .filter((StrangerReport.partner_anon_hash
-                                      == partner.anon_hash)
-                                     | (StrangerReport.partner_ip_hash
-                                        == partner.ip_hash)).count())
+                             .filter(StrangerReport.partner_anon_hash
+                                     == partner.anon_hash,
+                                     StrangerReport.status != "dismissed").count())
                     if total >= 3:
-                        db.add(StrangerBan(ip_hash=partner.ip_hash,
+                        db.add(StrangerBan(ip_hash="",
                                            anon_hash=partner.anon_hash,
                                            kind="full", expires_at=None))
                     elif total == 2:
@@ -1020,9 +1058,7 @@ async def ws_stranger(websocket: WebSocket, ticket: str = ""):
                     _blocked.add(frozenset((me.anon_hash, partner.anon_hash)))
                 await _end_pair(me, reason="blocked")
                 with _lock:
-                    me.state = "waiting"
-                    if me.conn_id not in _waiting:
-                        _waiting.append(me.conn_id)
+                    _enqueue(me)
                 await _send(me, {"type": "blocked_ok",
                                  "message": "Block করা হয়েছে — এই মানুষটার সাথে আর match হবে না"})
                 await _try_match(me)
@@ -1054,9 +1090,9 @@ async def ws_stranger(websocket: WebSocket, ticket: str = ""):
                 line = str(msg.get("text", "")).strip()[:140]
                 if not line or len(me.story_lines) >= 20:
                     continue
-                if contains_contact_info(line):
+                if contains_contact_info(line) or contains_harassment(line):
                     await _send(me, {"type": "filtered",
-                                     "message": "নম্বর/link যাবে না"})
+                                     "message": "এই লেখাটা পাঠানো যাবে না"})
                     continue
                 # one line each: same side cannot write twice in a row
                 if me.story_lines and me.story_lines[-1]["by"] == me.conn_id:
@@ -1064,6 +1100,11 @@ async def ws_stranger(websocket: WebSocket, ticket: str = ""):
                     continue
                 me.story_lines.append({"by": me.conn_id, "text": line})
                 partner.story_lines = me.story_lines
+                with _lock:  # story text is reportable evidence too
+                    _pair_messages.setdefault(
+                        frozenset((me.conn_id, partner.conn_id)), deque(maxlen=20)
+                    ).append({"by": me.conn_id, "text": "📖 " + line,
+                              "at": now().isoformat()})
                 view = [{"me": x["by"] == me.conn_id, "text": x["text"]}
                         for x in me.story_lines]
                 view_p = [{"me": x["by"] == partner.conn_id, "text": x["text"]}
@@ -1108,7 +1149,10 @@ async def ws_stranger(websocket: WebSocket, ticket: str = ""):
                 if (len(data) <= 800_000 and data.startswith(
                         ("data:audio/webm", "data:audio/mp4", "data:audio/ogg",
                          "data:audio/mpeg", "data:audio/wav", "data:audio/x-m4a"))):
-                    dur = max(0, min(30, float(msg.get("duration") or 0)))
+                    try:
+                        dur = max(0, min(30, float(msg.get("duration") or 0)))
+                    except (TypeError, ValueError):
+                        dur = 0
                     await _send(partner, {"type": "voice_note", "data": data,
                                           "duration": dur})
             elif mtype == "adda_extend" and partner and me.state == "chatting":
@@ -1202,6 +1246,34 @@ async def ws_stranger(websocket: WebSocket, ticket: str = ""):
                     me.game_choice = partner.game_choice = ""
                 else:
                     await _send(me, {"type": "game_waiting"})
+            elif mtype == "vibe_start" and partner and me.state == "chatting":
+                vibe = me.shared.get("vibe")
+                if not vibe or len(vibe["answers"]) == 2:
+                    vibe = me.shared["vibe"] = fun.vibe_new()
+                    for u in (me, partner):
+                        await _send(u, {"type": "vibe_questions",
+                                        "questions": vibe["questions"]})
+            elif mtype == "vibe_answers" and partner and me.state == "chatting":
+                vibe, answers = me.shared.get("vibe"), fun.vibe_clean(msg.get("answers"))
+                if not vibe or answers is None or me.conn_id in vibe["answers"]:
+                    continue
+                vibe["answers"][me.conn_id] = answers
+                if partner.conn_id in vibe["answers"]:
+                    await _send(me, fun.vibe_result(vibe, me.conn_id, partner.conn_id))
+                    await _send(partner, fun.vibe_result(vibe, partner.conn_id, me.conn_id))
+                else:
+                    await _send(me, {"type": "vibe_waiting"})
+            elif mtype in ("ttt_start", "ttt_move") and partner and me.state == "chatting":
+                game = me.shared.get("ttt")
+                if mtype == "ttt_start":
+                    if not game or game["over"]:  # rematch: the other side starts
+                        first = game["o"] if game else me.conn_id
+                        second = game["x"] if game else partner.conn_id
+                        game = me.shared["ttt"] = fun.ttt_new(first, second)
+                elif not game or not fun.ttt_move(game, me.conn_id, msg.get("cell")):
+                    continue
+                await _send(me, fun.ttt_view(game, me.conn_id))
+                await _send(partner, fun.ttt_view(game, partner.conn_id))
             elif mtype == "video_decline" and partner and me.state == "chatting":
                 # Declined: requester consent resets, text chat continues.
                 partner.video_consent = False

@@ -21,7 +21,7 @@ def _check(key: str, limit: int, window: int):
         raise HTTPException(429, "Too many requests, please wait / একটু অপেক্ষা করুন")
     q.append(now)
     if len(_hits) > 10000:  # bound memory
-        for k in [k for k, v in _hits.items() if not v][:5000]:
+        for k in [k for k, v in _hits.items() if not v or v[-1] < now - 3600]:
             _hits.pop(k, None)
 
 def rate_limit(request: Request, bucket: str, limit: int = 20, window: int = 60):

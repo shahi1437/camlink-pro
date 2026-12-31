@@ -25,7 +25,7 @@ from .mailer import (mail_configured, mail_provider, send_otp_email,
 log = logging.getLogger(__name__)
 from .ratelimit import rate_limit, rate_limit_key, client_ip_from
 
-VERSION = "3.4.4"
+VERSION = "3.5.0"
 MAX_GUESTS = 3  # one invite link, up to 3 consented guests at once
 
 def otp_enabled() -> bool:
@@ -130,6 +130,8 @@ from .stranger import router as _stranger_router, stranger_stats, DISTRICTS as _
 from .site_settings import get_settings, save_settings
 from fastapi.middleware.gzip import GZipMiddleware
 app.add_middleware(GZipMiddleware, minimum_size=500)  # fast loading
+from .fun import router as _fun_router
+app.include_router(_fun_router)
 app.include_router(_stranger_router)  # v3.2.0 unified stranger chat = home (/), /stranger alias
 
 # live websocket peers: session_id -> {peer_key: (websocket, loop)}
@@ -359,7 +361,7 @@ def join_page(token: str, request: Request, db: Session = Depends(get_db)):
     text = (Path(__file__).parent / "static" / "guest.html").read_text(encoding="utf-8")
     text = (text.replace("__OG_TITLE__", _html.escape(title, quote=True))
                 .replace("__OG_DESC__", _html.escape(desc, quote=True))
-                .replace("__OG_IMAGE__", f"{base}/static/og.svg")
+                .replace("__OG_IMAGE__", f"{base}/static/og.png")
                 .replace("__OG_URL__", _html.escape(f"{base}/join/{token}", quote=True)))
     return HTMLResponse(text, headers={"Cache-Control": "no-cache, no-store, must-revalidate",
                                        "Pragma": "no-cache", "Expires": "0"})
@@ -431,7 +433,9 @@ def manifest():
         "description": "অচেনা মানুষের সাথে আড্ডা, invite link এক tap-এ",
         "categories": ["utilities", "communication"],
         "icons": [{"src": "/static/icon.svg", "sizes": "any",
-                   "type": "image/svg+xml", "purpose": "any"}]},
+                   "type": "image/svg+xml", "purpose": "any"},
+                  {"src": "/static/icon-192.png", "sizes": "192x192", "type": "image/png"},
+                  {"src": "/static/icon-512.png", "sizes": "512x512", "type": "image/png"}]},
         media_type="application/manifest+json")
 
 @app.get("/api/ice-servers")
