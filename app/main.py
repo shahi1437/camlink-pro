@@ -25,7 +25,7 @@ from .mailer import (mail_configured, mail_provider, send_otp_email,
 log = logging.getLogger(__name__)
 from .ratelimit import rate_limit, rate_limit_key, client_ip_from
 
-VERSION = "4.0.0"
+VERSION = "4.1.0"
 MAX_GUESTS = 3  # one invite link, up to 3 consented guests at once
 
 def otp_enabled() -> bool:
@@ -111,11 +111,11 @@ async def security_headers(request, call_next):
     resp.headers.setdefault("X-Content-Type-Options", "nosniff")
     resp.headers.setdefault("X-Frame-Options", "DENY")
     resp.headers.setdefault("Referrer-Policy", "no-referrer")
-    resp.headers.setdefault("Permissions-Policy", "camera=(self), microphone=(self), geolocation=(self), payment=(), usb=(), bluetooth=()")
+    resp.headers.setdefault("Permissions-Policy", "camera=(self), microphone=(self), geolocation=(self), payment=(), usb=(), display-capture=()")
     resp.headers.setdefault("Cross-Origin-Opener-Policy", "same-origin")
     resp.headers.setdefault("Cross-Origin-Resource-Policy", "same-origin")
     resp.headers.setdefault("X-Permitted-Cross-Domain-Policies", "none")
-    if request.url.path.startswith(("/api/admin", "/api/auth", "/api/me")):
+    if request.url.path.startswith("/api/"):
         resp.headers["Cache-Control"] = "no-store"
     resp.headers["Content-Security-Policy"] = (
         f"default-src 'self'; script-src 'self' 'nonce-{nonce}'; script-src-attr 'unsafe-inline'; "
@@ -130,6 +130,8 @@ from .stranger import router as _stranger_router, stranger_stats, DISTRICTS as _
 from .site_settings import get_settings, save_settings
 from fastapi.middleware.gzip import GZipMiddleware
 app.add_middleware(GZipMiddleware, minimum_size=500)  # fast loading
+from .guard import Guard
+app.add_middleware(Guard)
 from .fun import router as _fun_router
 from . import social as _social
 from .tong import router as _tong_router
@@ -602,13 +604,16 @@ def resend_otp(body: OtpIn, request: Request, db: Session = Depends(get_db)):
     _check_cooldown(owner)
     return _send_otp(db, owner, request)
 
+_DUMMY_HASH = hash_password(new_token())
+
 @app.post("/api/auth/login")
 def login(body: AuthIn, request: Request, db: Session = Depends(get_db)):
     rate_limit(request, "auth", 60)
     email = _real_email_or_422(body.email)
     rate_limit_key("login-email", email, 10, 600)
     owner = db.query(Owner).filter_by(email=email).first()
-    if not owner or not verify_password(body.password, owner.password_hash):
+    # same work for unknown emails, so timing does not reveal who has an account
+    if not verify_password(body.password, owner.password_hash if owner else _DUMMY_HASH) or not owner:
         audit(db, "login_failed", owner_id=owner.id if owner else None, ip=client_ip(request))
         raise HTTPException(401, "Email বা password ভুল। আগে register না করে থাকলে আগে Register করুন / Wrong email or password")
     if (otp_enabled() or _is_admin_email(email)) and not owner.email_verified:

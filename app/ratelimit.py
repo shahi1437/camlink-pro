@@ -1,3 +1,4 @@
+import os
 import time
 from collections import defaultdict, deque
 from fastapi import HTTPException, Request
@@ -5,6 +6,10 @@ from fastapi import HTTPException, Request
 _hits = defaultdict(deque)
 
 def client_ip_from(request: Request) -> str:
+    # Render sits behind Cloudflare, which always overwrites this header.
+    cf = request.headers.get("cf-connecting-ip", "").strip()
+    if cf and os.environ.get("RENDER"):
+        return cf
     # Render appends the real client IP as the LAST X-Forwarded-For entry.
     # Earlier entries are client-supplied and spoofable, never trust them.
     fwd = request.headers.get("x-forwarded-for", "")

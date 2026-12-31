@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
+from . import moderation
 from .models import now
 from .play import CHAI_QUESTIONS
 
@@ -36,6 +37,7 @@ class Member:
     video_banned: bool = False
     video: bool = False
     recent: list = field(default_factory=list)
+    last_shot: float = 0.0
     reported_by: set = field(default_factory=set)
 
     def public(self):
@@ -95,7 +97,7 @@ def _take_seat(code: str, private: bool, build):
 @router.websocket("/ws/tong")
 async def ws_tong(websocket: WebSocket, ticket: str = "", room: str = "", private: int = 0):
     from .stranger import (REACTIONS, _ice_servers, _send, add_strike, contains_contact_info,
-                           contains_harassment, file_report, use_ticket)
+                           file_report, use_ticket)
     rec = use_ticket(ticket)
     if not rec:
         await websocket.close(code=4401)
@@ -146,12 +148,14 @@ async def ws_tong(websocket: WebSocket, ticket: str = "", room: str = "", privat
                 text = str(msg.get("text", "")).strip()[:500]
                 if not text:
                     continue
+                verdict = moderation.check(text)
                 me.recent = [x for x in me.recent if ts - x < 5] + [ts]
                 if len(me.recent) > 6:
                     await _send(me, {"type": "filtered", "message": "🐢 একটু আস্তে লিখুন"})
-                elif contains_harassment(text):
-                    count = add_strike(me.anon_hash)
-                    await _send(me, {"type": "strike", "message": f"⚠️ Strike {count}/3"})
+                elif verdict:
+                    count = add_strike(me.anon_hash, verdict.strikes)
+                    await _send(me, {"type": "strike", "message": verdict.message +
+                                     (f" · সতর্কতা {count}/3" if count < 3 else " · ২৪ ঘণ্টা বন্ধ")})
                     if count >= 3:
                         await websocket.close(code=4403)
                         return
@@ -163,6 +167,9 @@ async def ws_tong(websocket: WebSocket, ticket: str = "", room: str = "", privat
                     await tell({"type": "tong_chat", "from": me.conn_id, "text": text}, skip=me)
             elif kind == "reaction" and str(msg.get("emoji", "")) in REACTIONS:
                 await tell({"type": "reaction", "emoji": msg["emoji"]}, skip=me)
+            elif kind == "shot" and ts - me.last_shot > 10:
+                me.last_shot = ts
+                await tell({"type": "tong_note", "text": f"📸 {MUGS[me.seat][0]} {MUGS[me.seat][1]} screenshot নেওয়ার চেষ্টা করেছে"}, skip=me)
             elif kind == "topic":
                 await tell({"type": "tong_note", "text": "☕ " + random.choice(CHAI_QUESTIONS)})
             elif kind == "video_join" and not me.video:

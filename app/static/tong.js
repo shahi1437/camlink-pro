@@ -18,7 +18,7 @@ function tongLine(text,cls,who){const d=el("div",cls);if(who)d.append(el("span",
   d.append(document.createTextNode(text));const box=$("tongMsgs");box.append(d);box.scrollTop=box.scrollHeight}
 function sendTong(){const i=$("tongInput"),t=i.value.trim();if(!t)return;if(tws?.readyState!==1){toast("⏳ বসছি, এক সেকেন্ড…");return}tongSend({type:"chat",text:t});tongLine(t,"msg me");i.value=""}
 function shareTong(){shareText(`☕ টং-এ বসেছি, চলে আয়! টেবিল ${tongCode}`,"/?room="+tongCode)}
-function drawSeats(m){tongMe=m.you;tongCode=m.code;tongMembers=Object.fromEntries(m.members.map(x=>[x.id,x]));
+function drawSeats(m){if(tongMe!==m.you)stampChat("tongMsgs",m.code+"-"+m.you.slice(0,4));tongMe=m.you;tongCode=m.code;tongMembers=Object.fromEntries(m.members.map(x=>[x.id,x]));
   $("tongTitle").textContent=m.public?"☕ টং দোকান":"🔒 নিজেদের টং";$("tongCodeLine").textContent=`টেবিল ${m.code} · ${bn(m.members.length)}/${bn(m.seats)} জন`;
   const box=$("tongSeats");box.replaceChildren();
   for(let i=0;i<m.seats;i++){const x=m.members[i],b=el("button","seat"+(x?"":" empty"));
@@ -50,11 +50,12 @@ function tongVideoOff(){tongStream?.getTracks().forEach(t=>t.stop());tongStream=
   $("tongMicBtn").hidden=$("tongCamBtn").hidden=true;$("tongMicBtn").textContent="🎙️";$("tongCamBtn").textContent="📹"}
 function tongTile(id,stream,label){let t=document.querySelector(`[data-peer="${id}"]`);
   if(!t){t=el("div","video-tile");t.dataset.peer=id;const v=el("video");v.autoplay=true;v.playsInline=true;v.muted=id==="me"||tongMuted.has(id);t.append(v,el("span","tag",label));$("tongVideos").append(t)}
-  const v=t.querySelector("video");if(v.srcObject!==stream)v.srcObject=stream;
+  const v=t.querySelector("video");v.disablePictureInPicture=true;if(v.srcObject!==stream)v.srcObject=stream;
+  if(id!=="me")guardVideo(v,t,()=>tongMembers[id]&&seatMenu(tongMembers[id]));
   v.play().catch(()=>{v.muted=true;v.play().catch(()=>{});toast("🔊 শব্দ শুনতে video-তে চাপুন");v.onclick=()=>{v.muted=false}})}
 function tongDrop(id){tongPeers[id]?.pc.close();delete tongPeers[id];document.querySelector(`[data-peer="${id}"]`)?.remove()}
 function tongPeer(id){if(tongPeers[id])return tongPeers[id];
-  const conn=new RTCPeerConnection({iceServers:tongIce}),p=tongPeers[id]={pc:conn,chain:Promise.resolve(),stream:new MediaStream()};
+  const conn=new RTCPeerConnection(rtcConfig(tongIce)),p=tongPeers[id]={pc:conn,chain:Promise.resolve(),stream:new MediaStream()};
   tongStream.getTracks().forEach(t=>conn.addTrack(t,tongStream));
   conn.onicecandidate=e=>{if(e.candidate)tongSend({type:"ice",to:id,candidate:e.candidate})};
   conn.ontrack=e=>{p.stream.addTrack(e.track);const x=tongMembers[id];tongTile(id,p.stream,x?x.icon+" "+x.name:"")};

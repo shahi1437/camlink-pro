@@ -1,4 +1,11 @@
-# আড্ডামেলা (AddaMela) v4.0.0
+# আড্ডামেলা (AddaMela) v4.1.0
+
+## v4.1.0 — Safety + security
+- **লেখার filter:** গালি, যৌন কথা, হুমকি/blackmail, ১৮-র নিচে; `s e x`, `f@ck` ধরনের চালাকিও ধরে। লেখাটা অন্যজনের কাছে যায়ই না। ৩ বারে ২৪ ঘণ্টা বন্ধ, হুমকিতে সাথে সাথে
+- **Video পাহারা:** নগ্নতা মনে হলে video ঝাপসা। Model user-এর browser-এ চলে, কোনো ছবি server-এ যায় না
+- **Screenshot ঢাল:** screenshot key ধরলে chat ঝাপসা + অন্যজনকে জানানো, app ছাড়লে ঝাপসা, watermark। Web-এ screenshot ১০০% আটকানো সম্ভব না
+- **Security:** WebSocket origin check, size ও connection সীমা, ৬ সংখ্যার reconnect code + guess limit, signed device cookie (data মুছলেও ban থাকে), call-এ IP লুকানোর option (TURN লাগে)
+- `app/static/nsfw/`: TensorFlow.js (Apache-2.0), NSFWJS MobileNetV2 model (MIT)
 
 ## v4.0.0
 - **কাকে চাই:** ছেলে/মেয়ে আর জেলা filter (দুই দিক থেকেই মিলতে হয়; পরিচয় user নিজে বলে, যাচাই হয় না)

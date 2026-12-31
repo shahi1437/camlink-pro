@@ -582,3 +582,11 @@ input,select,textarea{font-size:16px}
 @supports(height:100dvh){.live-view main{height:min(var(--vh,100dvh),100dvh)}}
 /* sideways phone with the keyboard open */
 @media(max-height:300px){.live-view #msgs,.live-view #tongMsgs{min-height:0}.dock .control-bar{display:none}.live-view #chatCard,.live-view #tongCard{padding:6px 10px}}
+
+/* ---------- v4.1.0 shield ---------- */
+#msgs,#tongMsgs,.call,.tong-videos,.paper{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+.covered #msgs,.covered #tongMsgs,.covered .call video,.covered .tong-videos video{filter:blur(26px)!important}
+.covered::after{content:"🔒 ফিরে এলে আবার দেখা যাবে";position:fixed;z-index:95;left:50%;top:44%;transform:translate(-50%,-50%);background:#0b1220;color:#fff;padding:14px 22px;border-radius:14px;font-weight:700;white-space:nowrap;box-shadow:0 10px 30px rgba(0,0,0,.5)}
+.nude video{filter:blur(46px) brightness(.5)!important}
+.nude-box{position:absolute;inset:0;z-index:3;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;text-align:center;padding:10px;color:#fff}
+@media print{body *{display:none!important}}

@@ -46,7 +46,7 @@ async function startVideo(m){
   if(run!==callRun){stream?.getTracks().forEach(t=>t.stop());return}
   if(!stream){toast("Mic-এর অনুমতি দরকার");stopVideo(true);return}
   localStream=stream;camOn=stream.getVideoTracks().length>0;$("localVideo").srcObject=stream;
-  const conn=pc=new RTCPeerConnection({iceServers:m.iceServers||[]});
+  const conn=pc=new RTCPeerConnection(rtcConfig(m.iceServers));
   remoteStream=new MediaStream();$("remoteVideo").srcObject=remoteStream;
   pc.ontrack=e=>{if(!remoteStream.getTracks().includes(e.track))remoteStream.addTrack(e.track);unmuteRemote()};
   pc.onicecandidate=e=>{if(e.candidate)wsSend({type:"ice",candidate:e.candidate})};
@@ -55,7 +55,7 @@ async function startVideo(m){
     await attachTracks(conn);await sendOffer(conn)}
   earlySignals.splice(0).forEach(callSignal);
   if(callMode==="video")clearBlurSoon();else setReveal(1);
-  drawCall();tellState();
+  drawCall();tellState();guardVideo($("remoteVideo"),document.querySelector(".remote-tile"),()=>sosReport());
   clearInterval(statsTimer);statsTimer=setInterval(()=>watchQuality(conn),2500)}
 const senderFor=(conn,kind)=>conn.getTransceivers().find(t=>t.receiver.track.kind===kind);
 async function attachTracks(conn){

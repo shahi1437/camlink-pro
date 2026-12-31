@@ -28,9 +28,9 @@
 <meta name="twitter:image:alt" content="আড্ডামেলা AddaMela logo">
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
-<link rel="preload" href="/static/app.css?v=4.0.0" as="style">
+<link rel="preload" href="/static/app.css?v=4.1.0" as="style">
 <link rel="apple-touch-icon" href="/static/icon-192.png">
-<link rel="stylesheet" href="/static/app.css?v=4.0.0">
+<link rel="stylesheet" href="/static/app.css?v=4.1.0">
 <script type="application/ld+json">{"@context":"https://schema.org","@type":"WebApplication","name":"আড্ডামেলা (AddaMela)","alternateName":["AddaMela Chat","আড্ডামেলা চ্যাট"],"url":"https://addamela.onrender.com/","description":"Anonymous stranger chat for Bangladesh. Chat with strangers in Bangla, Banglish or English, with optional blur video. No account needed.","applicationCategory":"CommunicationApplication","operatingSystem":"Web","inLanguage":["bn","en"],"isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"BDT"},"audience":{"@type":"PeopleAudience","suggestedMinAge":18},"areaServed":{"@type":"Country","name":"Bangladesh"}}</script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem("camlink_theme")||"dark"}catch(e){document.documentElement.dataset.theme="dark"}</script>
 </head><body>
@@ -66,11 +66,13 @@
 <label class="perm-item"><input type="checkbox" id="strictCheck">
 <span>🏠 <b>শুধু আমার জেলা</b> <small>(GPS দিয়ে যাচাই করা মানুষ)</small></span></label>
 <details><summary>🔑 Reconnect code আছে?</summary>
-<input id="reconnectInput" inputmode="numeric" maxlength="4" placeholder="৪ সংখ্যার code"></details>
+<input id="reconnectInput" inputmode="numeric" maxlength="6" placeholder="৬ সংখ্যার code">
+<label class="perm-item"><input type="checkbox" id="hideIp"><span>🛡️ <b>Call-এ আমার IP লুকান</b> <small>(video একটু ধীর হতে পারে)</small></span></label></details>
 </details><div id="streakLine" class="streak-line" hidden></div>
 <button class="big-btn green" id="startBtn" style="font-size:28px;padding:22px;width:100%" onclick="startChat()">▶️ Start</button><p class="center"><small>Start চাপলেই বোঝা যাবে আপনার বয়স ১৮+</small></p><input id="hp" tabindex="-1" autocomplete="off" style="position:absolute;left:-9999px" aria-hidden="true">
 <p id="landingMsg"></p>
 <button class="big-btn tong-btn" onclick="openTongSheet()"><span style="font-size:30px">☕</span><span>টং দোকানে বসুন<small id="tongCount">৬ জনের group আড্ডা</small></span></button><p id="tongMsg" class="center"></p>
+<p class="center"><small>🔒 আপনার আড্ডা অন্য কেউ দেখতে পায় না, শেষ হলে মুছে যায়।</small></p>
 <p class="center"><small>🚩 Report করলে প্রমাণ admin-এর কাছে যাবে।</small></p>
 <button class="ghost" style="width:100%" onclick="openFeedback('landing')">💬 মতামত / সমস্যা জানান</button>
 </div>
@@ -188,7 +190,7 @@
 <div id="tongMsgs" aria-live="polite"></div>
 <div class="chat-bar"><input id="tongInput" maxlength="500" placeholder="টেবিলে কিছু বলুন…" onkeydown="if(event.key==='Enter')sendTong()"><button onclick="sendTong()" aria-label="Send">➤</button></div>
 </section>
-<p class="center"><small>আড্ডামেলা v4.0.0 · শুধু আসল মানুষ, কোনো AI/bot না</small></p></main>
+<p class="center"><small>আড্ডামেলা v4.1.0 · শুধু আসল মানুষ, কোনো AI/bot না</small></p></main>
 <div class="feedback-overlay" id="feedbackModal" hidden>
 <div class="feedback-card" role="dialog" aria-modal="true" aria-labelledby="feedbackTitle">
 <h2 id="feedbackTitle">💬 আপনার মতামত</h2>
@@ -376,7 +378,7 @@ function tickAdda(){$("addaChip").textContent="⏳ "+Math.floor(Math.max(0,addaL
 String(Math.max(0,addaLeft)%60).padStart(2,"0")}
 function stopAdda(){clearInterval(addaTimer);$("addaChip").hidden=true;$("extendBtn").hidden=true}
 function extendAdda(){wsSend({type:"adda_extend"});toast("⏳ আরো থাকো…")}
-function handle(m){if(callHandle(m)||rideHandle(m)||featureHandle(m)||funHandle(m))return;
+function handle(m){if(shieldHandle(m)||callHandle(m)||rideHandle(m)||featureHandle(m)||funHandle(m))return;
 if(m.type==="hello"||m.type==="waiting"){setState("waiting");$("skeleton").hidden=false;
 $("partnerTitle").textContent="মানুষ খুঁজতেছি…";$("partnerBadge").hidden=true;$("iceCard").hidden=true}
 else if(m.type==="matched"){hadChat=true;haptic([25,40,25]);stopVideo(false);clearInterval(silentTimer);silentLeft=0;setState("chatting");$("skeleton").hidden=true;
@@ -568,4 +570,4 @@ src.connect(filter).connect(gain).connect(rainCtx.destination);src.start();
 rainNodes={src,gain}}catch(e){}}
 function stopRain(){cancelAnimationFrame(rainRaf);rainCanvas?.remove();rainCanvas=null;
 try{rainNodes?.src.stop();rainCtx?.close()}catch(e){}rainNodes=null;rainCtx=null}
-</script><script src="/static/fun.js?v=4.0.0"></script><script src="/static/call.js?v=4.0.0"></script><script src="/static/ride.js?v=4.0.0"></script><script src="/static/tong.js?v=4.0.0"></script><script src="/static/features.js?v=4.0.0"></script></body></html>
+</script><script src="/static/fun.js?v=4.1.0"></script><script src="/static/call.js?v=4.1.0"></script><script src="/static/ride.js?v=4.1.0"></script><script src="/static/tong.js?v=4.1.0"></script><script src="/static/features.js?v=4.1.0"></script><script src="/static/shield.js?v=4.1.0"></script></body></html>

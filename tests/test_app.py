@@ -169,7 +169,7 @@ def test_v11_pages_have_new_features():
     guest = client.get("/join/abc").text
     for marker in ["switchCamera", "toggleTorch", "recording", "setLang", "chat"]:
         assert marker in guest, marker
-    assert client.get("/health").json() == {"ok": True, "version": "4.0.0"}
+    assert client.get("/health").json() == {"ok": True, "version": "4.1.0"}
 
 def test_default_expiry_is_10_minutes():
     from datetime import datetime
@@ -570,7 +570,7 @@ def test_v141_admin_mail_diagnostic_no_secrets(monkeypatch):
     assert r.status_code == 200, r.text
     d = r.json()
     assert d["mail_provider"] == "resend" and d["mail_configured"] is True
-    assert d["version"] == "4.0.0" and d["otp_enabled"] is False
+    assert d["version"] == "4.1.0" and d["otp_enabled"] is False
     assert "re_do-not-leak" not in r.text
 
 
@@ -793,7 +793,7 @@ def test_v200_stats_config_health_og_pwa():
     assert d["permission_counts"].get("camera", 0) >= 1
     assert client.get("/api/stats").status_code == 401
     health = client.get("/health").json()
-    assert health == {"ok": True, "version": "4.0.0"}
+    assert health == {"ok": True, "version": "4.1.0"}
     cfg = client.get("/api/config").json()
     assert cfg["max_guests"] == 3 and "db" not in cfg
     # OG invite preview carries owner + title, no token leak beyond the URL itself
@@ -1106,7 +1106,7 @@ def test_v320_home_is_chat_owner_secondary():
     assert owner.status_code == 200 and "Owner Login" in owner.text
     assert "▶️ Start" not in owner.text  # no separate stranger card
     assert client.get("/stranger").status_code == 200  # alias still works
-    assert client.get("/health").json()["version"] == "4.0.0"
+    assert client.get("/health").json()["version"] == "4.1.0"
 
 def test_v320_reaction_icebreaker_game_and_video_decline():
     seed_trust("uni-a"); seed_trust("uni-b")
@@ -1248,12 +1248,12 @@ def test_v320_adda_extend_and_reconnect_code():
             b.send_json({"type": "reconnect_request"})
             code = recv_until(a, "reconnect_code")["code"]
             assert recv_until(b, "reconnect_code")["code"] == code
-            assert len(code) == 4 and code.isdigit()
+            assert len(code) == 6 and code.isdigit()
     # meet again with the code, nobody else can join that queue
     t1 = join_raw({"anon_id": "adda-a", "reconnect_code": code}).json()["ticket"]
     t2 = join_raw({"anon_id": "adda-b", "reconnect_code": code}).json()["ticket"]
     assert join_raw({"anon_id": "adda-x",
-                     "reconnect_code": "0000"}).status_code in (200, 404)
+                     "reconnect_code": "000000"}).status_code in (200, 404)
     with client.websocket_connect(f"/ws/stranger?ticket={t1}") as a:
         recv_until(a, "waiting")
         with client.websocket_connect(f"/ws/stranger?ticket={t2}") as b:
@@ -1462,7 +1462,7 @@ def test_v344_user_feedback_flow():
                    "setFeedbackRating", "setFeedbackCategory", "submitFeedback",
                    "maybePromptFeedback", "after_chat", "💬 মতামত"):
         assert marker in home, marker
-    assert client.get("/health").json()["version"] == "4.0.0"
+    assert client.get("/health").json()["version"] == "4.1.0"
     # validation: rating range, category allowlist, honeypot
     assert client.post("/api/feedback", json={"rating": 0}).status_code == 422
     assert client.post("/api/feedback", json={"rating": 6}).status_code == 422
@@ -1703,7 +1703,7 @@ def test_v400_ride_stations_fog_and_exit(monkeypatch):
             b.send_json({"type": "exit_vote", "together": True}); recv_until(b, "exit_saved")
             assert recv_until(a, "station")["name"]
             pa, pb = recv_until(a, "partner_left"), recv_until(b, "partner_left")
-            assert pa["reason"] == "timer" and len(pa["code"]) == 4 and pa["code"] == pb["code"]
+            assert pa["reason"] == "timer" and len(pa["code"]) == 6 and pa["code"] == pb["code"]
             recv_until(a, "mirror_ask")
             a.send_json({"type": "mirror_give", "word": "bad word"})  # not in the list, chance used
             recv_until(b, "mirror_ask"); b.send_json({"type": "mirror_give", "word": "mojar"})
@@ -1869,3 +1869,72 @@ def test_v400_tong_group():
             c.send_json({"type": "report", "id": ids[0]}); recv_until(c, "tong_reported")
             assert recv_until(b, "tong_error")["reason"] == "removed"
     assert client.get("/api/pulse").json()["tong"] == {"tables": 0, "people": 0}
+
+
+# ---------- v4.1.0 safety + security ----------
+def test_v410_text_filter_catches_tricks_and_spares_normal_talk():
+    from app.moderation import check
+    from app.stranger import contains_contact_info
+    for bad, kind in {"f u c k you": "abuse", "fuuuuck": "abuse", "MADAR CHOD": "abuse", "চু\u200bদি": "abuse",
+                      "s3x korba": "sexual", "সেক্স করবা": "sexual", "nude dao": "sexual", "কাপড় খোলো": "sexual",
+                      "তোর ভিডিও ভাইরাল করে দেব": "threat", "chobi viral kore dibo": "threat",
+                      "আমার বয়স ১৫": "underage", "i'm 16 years old": "underage"}.items():
+        assert check(bad) and check(bad).kind == kind, bad
+    for ok in ("দুধ চা খাব", "ভিডিওটা ভাইরাল হয়েছে", "আমি ১৫ মিনিট পরে আসব", "amar boyosh 25", "বালতি", "মাগুরা",
+               "মাগরিব", "আমি মরে যেতে চাই", "therapeutic grape", "imagine magic", "Sussex", "ধনধান্য", "cocktail"):
+        assert check(ok) is None, ok
+    assert contains_contact_info("zero one seven one two three four five")
+    assert contains_contact_info("শূন্য এক সাত এক দুই তিন চার পাঁচ")
+    assert contains_contact_info("0_1_7_1_2_3_4_5_6_7_8") and contains_contact_info("insta id dao")
+    assert not contains_contact_info("ek dui tin char")
+
+def test_v410_abuse_never_reaches_partner_and_threat_files_evidence():
+    from app.db import SessionLocal
+    from app.models import StrangerReport
+    with pair("mod410") as (a, b):
+        a.send_json({"type": "chat", "text": "s e x korba"})
+        assert recv_until(a, "strike")["kind"] == "sexual"
+        a.send_json({"type": "chat", "text": "sorry"})
+        assert recv_until(b, "chat")["text"] == "sorry"
+        a.send_json({"type": "shot"}); recv_until(b, "shot")
+        a.send_json({"type": "chat", "text": "tor chobi viral kore dibo"})
+        assert recv_until(a, "strike")["kind"] == "threat"
+        assert recv_until(b, "partner_left")["reason"] == "strike"
+    db = SessionLocal()
+    row = db.query(StrangerReport).order_by(StrangerReport.id.desc()).first(); db.close()
+    assert "viral kore dibo" in row.messages_json
+
+def test_v410_ban_survives_cleared_storage():
+    from app.stranger import add_strike
+    from app.security import hash_token
+    https = {"x-forwarded-proto": "https"}
+    with TestClient(app, base_url="https://testserver") as browser:
+        body = {"age_confirmed": True, "anon_id": "ck-first"}
+        assert browser.post("/api/stranger/join", json=body, headers=https).status_code == 200
+        assert "am_device" in browser.cookies
+        add_strike(hash_token("anon:ck-first"), 3)
+        body["anon_id"] = "ck-brand-new"  # localStorage wiped
+        assert browser.post("/api/stranger/join", json=body, headers=https).status_code == 403
+        browser.cookies.set("am_device", "f" * 64 + ".forged", domain="testserver.local", path="/api")
+    from app.security import known_device
+    class R: cookies = {"am_device": "f" * 64 + ".forged"}
+    assert known_device(R) == ""
+
+def test_v410_reconnect_code_cannot_be_guessed():
+    from app.ratelimit import _hits
+    _hits.clear()
+    codes = [join_raw({"anon_id": "guesser", "reconnect_code": f"{i:06d}"}).status_code for i in range(10)]
+    assert codes[:8] == [404] * 8 and codes[8:] == [429] * 2
+    _hits.clear()
+
+def test_v410_outer_wall():
+    import pytest
+    from starlette.websockets import WebSocketDisconnect as Gone
+    t = join_raw({"anon_id": "wall-a"}).json()["ticket"]
+    with pytest.raises(Gone):
+        with client.websocket_connect(f"/ws/stranger?ticket={t}", headers={"origin": "https://evil.example"}) as w:
+            w.receive_json()
+    with client.websocket_connect(f"/ws/stranger?ticket={t}", headers={"origin": "http://testserver"}) as w:
+        recv_until(w, "waiting")  # own site works and the ticket was not burnt
+        assert client.post("/api/notes", content=b"x" * 1_600_000).status_code == 413
+    assert client.get("/api/pulse").headers["cache-control"] == "no-store"

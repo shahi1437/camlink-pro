@@ -82,3 +82,16 @@ def verify_jwt_full(token: str):
         return int(data["sub"]), int(data.get("ver", 0))
     except Exception:
         return None
+
+
+# ---------- signed device cookie (keeps bans on the same browser) ----------
+DEVICE_COOKIE = "am_device"
+
+def device_cookie(anon_hash: str) -> str:
+    return anon_hash + "." + hmac.new(SECRET.encode(), f"device:{anon_hash}".encode(), hashlib.sha256).hexdigest()
+
+def known_device(request) -> str:
+    """anon_hash from our own cookie, or "" when absent or tampered with."""
+    raw = request.cookies.get(DEVICE_COOKIE, "")
+    anon_hash = raw.split(".")[0]
+    return anon_hash if raw and hmac.compare_digest(raw.encode(), device_cookie(anon_hash).encode()) else ""

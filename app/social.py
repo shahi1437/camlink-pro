@@ -22,7 +22,7 @@ from .models import (DialectWord, DistrictLink, Envelope, MirrorWord, Note,
                      RadioClip, StrangerBan, now)
 from .play import DIALECT_SEED, REGIONS, dialect_question
 from .ratelimit import client_ip_from, rate_limit
-from .security import SECRET, hash_ip, hash_token
+from .security import SECRET, hash_ip, hash_token, known_device
 from .stranger import (DISTRICTS, contains_contact_info, contains_harassment,
                        online_count)
 
@@ -55,7 +55,7 @@ def visitor(db, request: Request, anon_id: str) -> str:
     anon_id = (anon_id or "").strip()
     if len(anon_id) < 4:
         raise HTTPException(422, "আবার চেষ্টা করুন")
-    anon_hash = hash_token("anon:" + anon_id)
+    anon_hash = known_device(request) or hash_token("anon:" + anon_id)
     if ban_active(db, anon_hash, hash_ip(client_ip_from(request))):
         raise HTTPException(403, "আপনার account বন্ধ করা হয়েছে")
     return anon_hash

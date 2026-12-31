@@ -22,15 +22,16 @@ from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from fastapi import APIRouter, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, HTTPException, Request, Response, WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 
 from .db import SessionLocal
-from . import fun, play
+from . import fun, moderation, play
 from .models import StrangerReport, StrangerBan, StrangerTrust, now
-from .ratelimit import rate_limit, client_ip_from
-from .security import hash_ip, hash_token, new_token
+from .ratelimit import rate_limit, rate_limit_key, client_ip_from
+from .security import (DEVICE_COOKIE, device_cookie, hash_ip, hash_token, known_device,
+                       new_token)
 
 router = APIRouter(tags=["stranger"])
 log = logging.getLogger(__name__)
@@ -47,15 +48,8 @@ def badge_for(chats: int) -> str:
     return "🌱 New"
 INTERESTS = MOODS  # legacy alias
 REPORT_REASONS = {"abuse", "spam", "sexual", "scam", "underage", "other"}
-_HARASS_RE = re.compile(
-    r"(মাদারচোদ|বানচোদ|খানকি|মাগি|চুদ|কুত্তার বাচ্চা|হারামজাদা|"
-    r"motherfucker|fuck you|fucking bitch|bitch|whore|slut|"
-    # word-bounded: "grape", "therapeutic", "skyscraper" must not be strikes
-    r"kill yourself|\b(?:kys\b|rape)|nude (pic|photo)|send nudes)", re.I)
-
-
 def contains_harassment(text: str) -> bool:
-    return bool(_HARASS_RE.search(text or ""))
+    return moderation.check(text) is not None
 MAX_TEXT = 1000
 REACTIONS = {"❤️", "😂", "🤣", "💀", "🫡", "🥲", "🔥", "👏"}  # meme pack
 GAME_CHOICES = {"rock", "paper", "scissors"}
@@ -253,17 +247,19 @@ _URL_RE = re.compile(
     r"(https?://|www\.|\b[\w-]+\.(com|net|org|bd|io|me|xyz|info|site|online|live|app|co|tv|gg)\b)",
     re.I)
 _HANDLE_RE = re.compile(
-    r"(facebook|instagram|telegram|whatsapp|imo|messenger|tiktok|snapchat|"
+    r"(facebook|instagram|telegram|whatsapp|imo|messenger|tiktok|snapchat|insta|fb|"
     r"ফেসবুক|ইনস্টাগ্রাম|টেলিগ্রাম|হোয়াটসঅ্যাপ|ইমো)\s*(id|আইডি|:|-|=|/)", re.I)
 
 
 def contains_contact_info(text: str) -> bool:
     """True if the message tries to share a phone/email/link/handle.
     Bangla digits and spaced/dashed numbers are normalised first."""
-    t = (text or "").translate(_BN_DIGITS)
+    t = moderation.normalize(text)
     if _EMAIL_RE.search(t) or _URL_RE.search(t) or _HANDLE_RE.search(t):
         return True
-    digits = re.sub(r"[\s\-().]", "", t)
+    if moderation.spells_number(t):                       # "zero one seven ..."
+        return True
+    digits = re.sub(r"[\s\-().,_*/|]", "", t)
     if re.search(r"(\+?880|0)1[3-9]\d{8}", digits):      # BD mobile
         return True
     if re.search(r"\+\d{7,15}", digits):                  # international
@@ -307,6 +303,7 @@ class StrangerUser:
     scope: str = "world"          # "bd" = Bangladesh partner only
     mood: str = ""
     interests: set = field(default_factory=set)  # legacy, mirrors mood
+    last_shot: float = 0.0
     reveal_msgs: int = 0
     reveal_started: float = 0.0
     song_genre: str = ""
@@ -596,22 +593,23 @@ async def _end_pair(me: StrangerUser, notify_partner=True, reason="left"):
 
 
 def make_reconnect_code() -> str:
-    """4-digit code, 24h, stored hashed."""
+    """6-digit code, 24h, stored hashed."""
     with _lock:
         for k in [k for k, v in _reconnect.items() if v < time.time()]:
             _reconnect.pop(k, None)
         for _ in range(50):
-            code = f"{secrets.randbelow(10000):04d}"
+            code = f"{secrets.randbelow(1_000_000):06d}"
             if hash_token("reconnect:" + code) not in _reconnect:
                 _reconnect[hash_token("reconnect:" + code)] = time.time() + 24 * 3600
                 return code
     return ""
 
 
-def add_strike(anon_hash: str) -> int:
-    """Harassment strike; the third is a 24h device ban."""
+def add_strike(anon_hash: str, weight: int = 1) -> int:
+    """Harassment strike; the third is a 24h device ban. Threats and
+    under-18 weigh 3: out at once."""
     with _lock:
-        count = _strikes.get(anon_hash, (0, 0))[0] + 1
+        count = _strikes.get(anon_hash, (0, 0))[0] + weight
         _strikes[anon_hash] = (count, time.time() + 3600 if count >= 3 else 0)
     if count >= 3:
         db = SessionLocal()
@@ -754,7 +752,7 @@ class StrangerJoinIn(BaseModel):
     mood: str = Field(default="", max_length=20)
     interests: list[str] = Field(default=[], max_length=6)  # legacy
     anon_id: str = Field(default="", max_length=64)
-    reconnect_code: str = Field(default="", max_length=4)
+    reconnect_code: str = Field(default="", max_length=6)
     district: str = Field(default="", max_length=30)
     district_strict: bool = False
     district_verified: bool = False  # ignored: server decides
@@ -797,7 +795,7 @@ def human_check(request: Request):
             "expires_in_seconds": 300}
 
 @router.post("/api/stranger/join")
-def stranger_join(body: StrangerJoinIn, request: Request):
+def stranger_join(body: StrangerJoinIn, request: Request, response: Response):
     rate_limit(request, "stranger-join", 240)
     from .site_settings import get_settings
     _cfg = get_settings()
@@ -829,10 +827,16 @@ def stranger_join(body: StrangerJoinIn, request: Request):
     interests = [mood] if mood else []
     country = country_from(request)
     anon = (body.anon_id or "").strip() or new_token()
+    # A signed cookie remembers the device: wiping localStorage does not
+    # shake off a ban or strikes.
+    anon_hash = known_device(request) or hash_token("anon:" + anon)
+    if request.headers.get("x-forwarded-proto", "").split(",")[0].strip() == "https":
+        response.set_cookie(DEVICE_COOKIE, device_cookie(anon_hash), max_age=365 * 86400,
+                            httponly=True, secure=True, samesite="strict", path="/api")
     _db = SessionLocal()
     try:
         _ip_h = hash_ip(client_ip_from(request))
-        _anon_h = hash_token("anon:" + anon)
+        _anon_h = anon_hash
         _now = now()
         bans = (_db.query(StrangerBan)
                 .filter((StrangerBan.ip_hash == _ip_h)
@@ -922,11 +926,17 @@ def stranger_join(body: StrangerJoinIn, request: Request):
         if district_score < 70:
             raise HTTPException(403, "যাচাই score কম — strict queue-তে ঢোকা যাবে না")
         verified = True
+    with _lock:
+        if sum(u.anon_hash == anon_hash for u in _users.values()) >= 4:
+            raise HTTPException(429, "একসাথে এতগুলো chat খোলা যাবে না, পুরনো tab বন্ধ করুন")
     code = (body.reconnect_code or "").strip()
     reconnect_hash = ""
     if code:
-        if not re.fullmatch(r"\d{4}", code):
-            raise HTTPException(422, "Code ৪ সংখ্যার হবে")
+        if not re.fullmatch(r"\d{6}", code):
+            raise HTTPException(422, "Code ৬ সংখ্যার হবে")
+        # nobody may guess their way into someone else's reunion
+        rate_limit_key("reconnect-try", _anon_h, 8, 600)
+        rate_limit(request, "reconnect-try", 40, 600)
         reconnect_hash = hash_token("reconnect:" + code)
         with _lock:
             exp = _reconnect.get(reconnect_hash, 0)
@@ -938,7 +948,7 @@ def stranger_join(body: StrangerJoinIn, request: Request):
             _tickets.pop(k, None)
         _tickets[hash_token(ticket)] = (scope, interests, country,
                                         hash_ip(client_ip_from(request)),
-                                        hash_token("anon:" + anon),
+                                        anon_hash,
                                         reconnect_hash,
                                         (district, bool(body.district_strict),
                                          verified,
@@ -1067,14 +1077,25 @@ async def ws_stranger(websocket: WebSocket, ticket: str = ""):
                         await websocket.close(code=4429)
                         return
                     continue
-                if contains_harassment(text):
-                    cnt = add_strike(me.anon_hash)
-                    await _send(me, {"type": "strike", "count": cnt,
-                                     "message": f"⚠️ Strike {cnt}/3"})
+                verdict = moderation.check(text)
+                if verdict:
+                    cnt = add_strike(me.anon_hash, verdict.strikes)
+                    await _send(me, {"type": "strike", "count": cnt, "kind": verdict.kind,
+                                     "message": verdict.message +
+                                     (f" · সতর্কতা {cnt}/3" if cnt < 3 else " · ২৪ ঘণ্টা বন্ধ")})
+                    if verdict.kind == "threat":  # evidence for the admin, on the victim's behalf
+                        key = frozenset((me.conn_id, partner.conn_id))
+                        snapshot = [{"from": "reported" if m["by"] == me.conn_id else "reporter",
+                                     "text": m["text"], "at": m["at"]}
+                                    for m in list(_pair_messages.get(key, []))[-9:]]
+                        snapshot.append({"from": "reported", "text": text, "at": now().isoformat()})
+                        file_report(partner, me, "abuse", "", snapshot, me.session_code, me.district)
                     if cnt >= 3:
                         await _end_pair(me, reason="strike")
                         with _lock:
                             me.state = "ended"
+                        await websocket.close(code=4403)
+                        return
                     continue
                 if contains_contact_info(text):
                     await _send(me, {"type": "filtered",
@@ -1097,6 +1118,10 @@ async def ws_stranger(websocket: WebSocket, ticket: str = ""):
                     me.reveal_msgs += 1
                     partner.reveal_msgs = me.reveal_msgs
                     await _push_reveal(me, partner)
+            elif mtype == "shot" and partner and me.state == "chatting":
+                if ts - me.last_shot > 10:  # a screenshot key was pressed: tell the other side
+                    me.last_shot = ts
+                    await _send(partner, {"type": "shot"})
             elif mtype == "typing" and partner and me.state == "chatting":
                 await _send(partner, {"type": "typing", "on": bool(msg.get("on"))})
             elif mtype == "next":

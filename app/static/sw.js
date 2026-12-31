@@ -1,9 +1,9 @@
-/* আড্ডামেলা (AddaMela) v4.0.0 service worker.
+/* আড্ডামেলা (AddaMela) v4.1.0 service worker.
    Caches only the app shell. Pages are network-first.
    /api/ and /ws/ are NEVER cached. */
-const CACHE = "addamela-v4.0.0";
-const SHELL = ["/", "/static/app.css?v=4.0.0",
-  ...["fun", "call", "ride", "tong", "features"].map((f) => `/static/${f}.js?v=4.0.0`), "/static/icon.svg", "/manifest.webmanifest"];
+const CACHE = "addamela-v4.1.0";
+const SHELL = ["/", "/static/app.css?v=4.1.0",
+  ...["fun", "call", "ride", "tong", "features", "shield"].map((f) => `/static/${f}.js?v=4.1.0`), "/static/icon.svg", "/manifest.webmanifest"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
