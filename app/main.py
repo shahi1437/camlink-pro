@@ -330,11 +330,11 @@ def _base_url(request: Request) -> str:
     if fixed:
         return fixed
     host = request.headers.get("x-forwarded-host", request.url.netloc).split(",")[-1].strip().lower()
-    allowed = {"camlink-pro.onrender.com", "localhost", "127.0.0.1", "testserver"}
+    allowed = {"addamela.onrender.com", "localhost", "127.0.0.1", "testserver"}
     allowed |= {h.strip().lower() for h in os.environ.get("ALLOWED_HOSTS", "").split(",") if h.strip()}
     hostname = host.split(":")[0]
     if hostname not in allowed:
-        return "https://camlink-pro.onrender.com"
+        return "https://addamela.onrender.com"
     if hostname.endswith(".onrender.com"):
         return f"https://{host}"
     proto = request.headers.get("x-forwarded-proto", request.url.scheme).split(",")[-1].strip()

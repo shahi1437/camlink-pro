@@ -1,6 +1,6 @@
 # আড্ডামেলা (AddaMela) v3.4.2
 
-> v3.4.2: product-এর নাম **আড্ডামেলা (AddaMela)** — আগের অচেনা (Ochena) নাম সব user-visible জায়গা ও SEO title/meta/JSON-LD থেকে বদলানো হয়েছে (অচেনা নামে আগেই আরেকটা chat app আছে)। URL/repo আগেরটাই (`camlink-pro.onrender.com`), Google verification tag অপরিবর্তিত।
+> v3.4.2: product-এর নাম **আড্ডামেলা (AddaMela)** — আগের অচেনা (Ochena) নাম সব user-visible জায়গা ও SEO title/meta/JSON-LD থেকে বদলানো হয়েছে (অচেনা নামে আগেই আরেকটা chat app আছে)। URL/repo আগেরটাই (`addamela.onrender.com`), Google verification tag অপরিবর্তিত।
 
 Consent-first invite-link sharing: owner একটা link/QR পাঠায়, guest (Android Chrome / iPhone Safari)
 নিজে দেখে Allow করলেই শুধু camera, microphone, location, screen, বেছে দেওয়া file/contact share হয়।
@@ -194,7 +194,7 @@ Firewall-এ UDP 3478 ও 49152–49200 খুলতে হবে। coturn free
 - আসল Android ফোন + iPhone Safari দিয়ে এই environment-এ test করা হয়নি — code ও automated
   test আছে, real-device test আপনার server-এ deploy করে করতে হবে।
 - iPhone Safari: screen share ও Contact Picker সাধারণত নেই; camera/mic/location/file হয়।
-- Live: https://camlink-pro.onrender.com (Render free plan — কিছুক্ষণ না চালালে ঘুমিয়ে যায়,
+- Live: https://addamela.onrender.com (Render free plan — কিছুক্ষণ না চালালে ঘুমিয়ে যায়,
   প্রথম খুলতে ~১ মিনিট লাগতে পারে; SQLite data redeploy/restart-এ reset হতে পারে)।
 - সব free/open-source, কোনো paid API/card লাগে না। Server/domain আপনার নিজের খরচ হতে পারে।
 
@@ -217,7 +217,7 @@ STUN-only cannot cross some mobile NATs. Free option without card: create a free
   active/recent sessions, and audit summary.
 - Passwords are stored only as hashes and are NEVER shown in the admin panel.
 - Render: service → Environment → add `ADMIN_KEY` = a long random secret →
-  Save (redeploys). Then open `https://camlink-pro.onrender.com/admin` and
+  Save (redeploys). Then open `https://addamela.onrender.com/admin` and
   enter that key. Without `ADMIN_KEY` set, the admin API returns 503.
 - Note: Render free SQLite resets on redeploy/restart, so the user list
   only shows users registered since the last restart.
