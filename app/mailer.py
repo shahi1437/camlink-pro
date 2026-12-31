@@ -66,22 +66,22 @@ def mail_configured() -> bool:
 
 
 def _subject(otp: str) -> str:
-    return f"CamLink Pro OTP: {otp}"
+    return f"অচেনা OTP: {otp}"
 
 
 def _body(otp: str) -> str:
     return (f"আসসালামু আলাইকুম,\n\n"
-            f"আপনার CamLink Pro verification code: {otp}\n"
+            f"আপনার অচেনা verification code: {otp}\n"
             f"Code-টি ১০ মিনিটের মধ্যে ব্যবহার করুন।\n\n"
             f"আপনি register না করে থাকলে এই email উপেক্ষা করুন।\n\n"
-            f"Your CamLink Pro verification code is {otp} (valid 10 minutes).\n")
+            f"Your অচেনা verification code is {otp} (valid 10 minutes).\n")
 
 
 def _post_json(provider: str, url: str, payload: dict, headers: dict, secret: str) -> None:
     req = urllib.request.Request(
         url, data=json.dumps(payload).encode("utf-8"), method="POST",
         headers={"Content-Type": "application/json", "Accept": "application/json",
-                 "User-Agent": "CamLinkPro/2.0.0", **headers})
+                 "User-Agent": "Ochena/3.3.1", **headers})
     try:
         with urllib.request.urlopen(req, timeout=TIMEOUT) as resp:
             status = getattr(resp, "status", 200) or 200
@@ -115,7 +115,7 @@ def _send_brevo(to_email: str, subject: str, body: str) -> None:
     if not sender:
         raise MailError("Brevo email failed: set MAIL_FROM to a verified sender email")
     _post_json("Brevo", BREVO_URL,
-               {"sender": {"name": "CamLink Pro", "email": _bare_email(sender)},
+               {"sender": {"name": "অচেনা", "email": _bare_email(sender)},
                 "to": [{"email": to_email}], "subject": subject,
                 "textContent": body},
                {"api-key": key}, key)
@@ -169,12 +169,12 @@ def send_otp_email(to_email: str, otp: str) -> None:
 
 def send_password_reset_email(to_email: str, reset_url: str) -> None:
     """Reset link email (Brevo/Resend/SMTP, same provider order as OTP)."""
-    subject = "CamLink Pro — Password reset / পাসওয়ার্ড বদলান"
+    subject = "অচেনা — Password reset / পাসওয়ার্ড বদলান"
     body = (f"আসসালামু আলাইকুম,\n\n"
-            f"CamLink Pro-র password বদলাতে এই link-এ চাপ দিন (৩০ মিনিটের মধ্যে):\n"
+            f"অচেনা-র password বদলাতে এই link-এ চাপ দিন (৩০ মিনিটের মধ্যে):\n"
             f"{reset_url}\n\n"
             f"আপনি password reset চাননি হইলে এই email উপেক্ষা করুন — "
             f"আপনার password আগেরটাই থাকবে।\n\n"
-            f"Reset your CamLink Pro password within 30 minutes:\n{reset_url}\n"
+            f"Reset your অচেনা password within 30 minutes:\n{reset_url}\n"
             f"If you did not ask for this, ignore this email.\n")
     send_email(to_email, subject, body)

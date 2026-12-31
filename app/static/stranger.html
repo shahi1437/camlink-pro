@@ -1,17 +1,19 @@
 <!doctype html><html lang="bn"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#0b1026">
-<meta property="og:title" content="CamLink — অচেনা বন্ধুর সাথে আড্ডা">
+<meta name="application-name" content="অচেনা">
+<meta name="apple-mobile-web-app-title" content="অচেনা">
+<meta property="og:title" content="অচেনা (Ochena) — অচেনা বন্ধুর সাথে আড্ডা">
 <meta property="og:description" content="এক ক্লিকেই আড্ডা।">
 <meta property="og:image" content="/static/og.svg"><meta property="og:type" content="website">
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/static/app.css">
 <script>try{document.documentElement.dataset.theme=localStorage.getItem("camlink_theme")||"dark"}catch(e){document.documentElement.dataset.theme="dark"}</script>
-<title>CamLink — আড্ডা</title></head><body>
+<title>অচেনা — আড্ডা</title></head><body>
 <div class="orbs"><div class="orb o1"></div><div class="orb o2"></div><div class="orb o3"></div></div>
 <main class="narrow">
-<header><div class="logo">💬</div><div><h1>CamLink</h1></div><div class="spacer"></div>
+<header><div class="logo">💬</div><div><h1>অচেনা</h1></div><div class="spacer"></div>
 <button class="ghost icon-btn" onclick="toggleTheme()" aria-label="Theme">☀️</button>
 <a class="small-link" href="/owner">Invite link</a></header>
 
@@ -135,7 +137,7 @@
 <button class="red" onclick="endChat()">⏹ শেষ</button>
 <button onclick="nextStranger()">⏭ Next</button></div>
 </section>
-<p class="center"><small>CamLink v3.3.0 · শুধু আসল মানুষ, কোনো AI/bot না</small></p></main>
+<p class="center"><small>অচেনা v3.3.1 · শুধু আসল মানুষ, কোনো AI/bot না</small></p></main>
 <div class="toast" id="toast"></div>
 <script>
 const $=id=>document.getElementById(id);
@@ -252,7 +254,7 @@ $("partnerTitle").textContent="অচেনা বন্ধু";
 const b=$("partnerBadge");b.hidden=false;
 b.textContent=flag(m.partner_country)+(m.partner_district?" 🏠"+m.partner_district:"")+
 (m.partner_district_verified?" ✓":"")+(m.mood?" "+(MOODS[m.mood]||""):"");
-$("watermark").textContent="CamLink "+(m.session_code||"");
+$("watermark").textContent="অচেনা "+(m.session_code||"");
 if(m.icebreaker){$("iceText").textContent="💡 "+m.icebreaker;$("iceCard").hidden=false}
 startAdda(m.adda_seconds||60);$("chatInput").focus()}
 else if(m.type==="chat"){chatMsg(m.text,false);$("typingLine").textContent=""}

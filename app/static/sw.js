@@ -1,7 +1,7 @@
-/* CamLink Pro v3.2.0 service worker.
+/* অচেনা (Ochena) v3.3.1 service worker.
    Caches only the app shell. Pages are network-first.
    /api/ and /ws/ are NEVER cached. */
-const CACHE = "camlink-v3.2.0";
+const CACHE = "ochena-v3.3.1";
 const SHELL = ["/", "/static/app.css", "/static/icon.svg", "/manifest.webmanifest"];
 
 self.addEventListener("install", (event) => {
@@ -71,7 +71,7 @@ self.addEventListener("fetch", (event) => {
 });
 
 self.addEventListener("push", (event) => {
-  let title = "CamLink Pro";
+  let title = "অচেনা";
   let body = "Guest join করেছেন!";
   try {
     if (event.data) {

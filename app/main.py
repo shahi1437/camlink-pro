@@ -1,4 +1,4 @@
-"""CamLink Pro - consent-first camera/mic/location/file sharing via invite link.
+"""অচেনা (Ochena) - consent-first camera/mic/location/file sharing via invite link.
 No covert access: guest sees exactly what is requested, must tap Allow,
 sees a LIVE indicator, and can stop instantly at any time.
 """
@@ -25,7 +25,7 @@ from .mailer import (mail_configured, mail_provider, send_otp_email,
 log = logging.getLogger(__name__)
 from .ratelimit import rate_limit, rate_limit_key, client_ip_from
 
-VERSION = "3.3.0"
+VERSION = "3.3.1"
 MAX_GUESTS = 3  # one invite link, up to 3 consented guests at once
 
 def otp_enabled() -> bool:
@@ -82,7 +82,7 @@ try:
                 _conn.execute(_text("UPDATE link_sessions SET max_guests = 3"))
 except Exception:
     log.exception("column migration failed (continuing; create_all already ran)")
-app = FastAPI(title="CamLink Pro", version=VERSION, docs_url=None, redoc_url=None, openapi_url=None)
+app = FastAPI(title="অচেনা (Ochena)", version=VERSION, docs_url=None, redoc_url=None, openapi_url=None)
 
 @app.middleware("http")
 async def security_headers(request, call_next):
@@ -284,7 +284,7 @@ class AuthIn(BaseModel):
 class OtpIn(BaseModel):
     email: str; otp: str = ""
 class CreateSessionIn(BaseModel):
-    title: str = Field(default="CamLink session", max_length=200)
+    title: str = Field(default="অচেনা আড্ডা", max_length=200)
     permissions: list[str] = ["camera", "microphone"]
     expiry_minutes: int = Field(default=10, ge=5, le=1440)
     max_guests: int = Field(default=MAX_GUESTS, ge=1, le=MAX_GUESTS)
@@ -341,16 +341,16 @@ def _base_url(request: Request) -> str:
 @app.get("/join/{token}", response_class=HTMLResponse)
 def join_page(token: str, request: Request, db: Session = Depends(get_db)):
     """Guest page with invite preview (Open Graph) so WhatsApp/Facebook
-    show a nice card: who invited + session title + CamLink image.
+    show a nice card: who invited + session title + অচেনা image.
     The preview reveals only owner display name + title, same as the
     consent page itself; no permission is granted by opening the link."""
     import html as _html
-    title, desc = "CamLink Pro invite", "আপনাকে CamLink Pro-তে invite করা হয়েছে। Allow না করলে কিছুই চালু হবে না।"
+    title, desc = "অচেনা invite", "আপনাকে অচেনা-তে invite করা হয়েছে। Allow না করলে কিছুই চালু হবে না।"
     row = db.query(LinkSession).filter_by(guest_token_hash=hash_token(token)).first()
     if row:
         owner = db.get(Owner, row.owner_id)
-        who = (owner.display_name or "CamLink Pro") if owner else "CamLink Pro"
-        title = f"{who} — CamLink Pro invite"
+        who = (owner.display_name or "অচেনা") if owner else "অচেনা"
+        title = f"{who} — অচেনা invite"
         desc = (f"“{row.title}” · Allow করলেই শুধু camera/mic চালু হবে, "
                 f"যেকোনো সময় বন্ধ করা যাবে। / Nothing turns on until you tap Allow.")
     base = _base_url(request)
@@ -395,10 +395,10 @@ def public_config():
 def manifest():
     # PWA manifest: home-screen app keeps its own storage (login stays saved)
     return JSONResponse({
-        "name": "CamLink Pro", "short_name": "CamLink",
+        "name": "অচেনা (Ochena)", "short_name": "অচেনা",
         "start_url": "/", "scope": "/", "display": "standalone",
         "background_color": "#0b1026", "theme_color": "#0b1026",
-        "description": "Anonymous stranger chat, invite link in one tap",
+        "description": "অচেনা মানুষের সাথে আড্ডা, invite link এক tap-এ",
         "categories": ["utilities", "communication"],
         "icons": [{"src": "/static/icon.svg", "sizes": "any",
                    "type": "image/svg+xml", "purpose": "any"}]},

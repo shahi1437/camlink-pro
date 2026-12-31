@@ -30,7 +30,7 @@ class LinkSession(Base):
     __tablename__ = "link_sessions"
     id = Column(Integer, primary_key=True)
     owner_id = Column(Integer, ForeignKey("owners.id"), index=True, nullable=False)
-    title = Column(String(200), default="CamLink session")
+    title = Column(String(200), default="অচেনা আড্ডা")
     guest_token_hash = Column(String(128), unique=True, index=True, nullable=False)
     status = Column(String(30), default="invited")  # invited|active|stopped|revoked|expired
     requested_permissions = Column(Text, default="camera,microphone")  # csv

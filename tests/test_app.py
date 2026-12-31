@@ -50,7 +50,7 @@ def make_session(headers, perms=None):
 def test_health_and_pages():
     assert client.get("/health").json()["ok"] is True
     assert "Start chatting" in client.get("/").text
-    assert "CamLink Pro" in client.get("/owner").text
+    assert "অচেনা" in client.get("/owner").text and "CamLink" not in client.get("/owner").text
     assert "অনুমতি" in client.get("/join/abc").text
 
 def test_password_and_jwt_and_token_hash():
@@ -169,7 +169,7 @@ def test_v11_pages_have_new_features():
     guest = client.get("/join/abc").text
     for marker in ["switchCamera", "toggleTorch", "recording", "setLang", "chat"]:
         assert marker in guest, marker
-    assert client.get("/health").json() == {"ok": True, "version": "3.3.0"}
+    assert client.get("/health").json() == {"ok": True, "version": "3.3.1"}
 
 def test_default_expiry_is_10_minutes():
     from datetime import datetime
@@ -515,9 +515,9 @@ def test_v141_https_mail_providers(monkeypatch):
     assert "123456" in body["subject"] and "123456" in body["text"]
 
     # MAIL_FROM overrides Resend sender
-    monkeypatch.setenv("MAIL_FROM", "CamLink Pro <otp@mydomain.com>")
+    monkeypatch.setenv("MAIL_FROM", "অচেনা <otp@mydomain.com>")
     mailer.send_otp_email("user@gmail.com", "123456")
-    assert json.loads(calls[-1][0].data)["from"] == "CamLink Pro <otp@mydomain.com>"
+    assert json.loads(calls[-1][0].data)["from"] == "অচেনা <otp@mydomain.com>"
 
     # Brevo next: sender from MAIL_FROM (bare email), api-key header
     monkeypatch.delenv("RESEND_API_KEY")
@@ -570,7 +570,7 @@ def test_v141_admin_mail_diagnostic_no_secrets(monkeypatch):
     assert r.status_code == 200, r.text
     d = r.json()
     assert d["mail_provider"] == "resend" and d["mail_configured"] is True
-    assert d["version"] == "3.3.0" and d["otp_enabled"] is False
+    assert d["version"] == "3.3.1" and d["otp_enabled"] is False
     assert "re_do-not-leak" not in r.text
 
 
@@ -793,7 +793,7 @@ def test_v200_stats_config_health_og_pwa():
     assert d["permission_counts"].get("camera", 0) >= 1
     assert client.get("/api/stats").status_code == 401
     health = client.get("/health").json()
-    assert health == {"ok": True, "version": "3.3.0"}
+    assert health == {"ok": True, "version": "3.3.1"}
     cfg = client.get("/api/config").json()
     assert cfg["max_guests"] == 3 and "db" not in cfg
     # OG invite preview carries owner + title, no token leak beyond the URL itself
@@ -802,7 +802,7 @@ def test_v200_stats_config_health_og_pwa():
     assert "__OG_TITLE__" not in page
     # PWA: service worker + svg icons + manifest
     sw = client.get("/sw.js")
-    assert sw.status_code == 200 and "camlink" in sw.text.lower()
+    assert sw.status_code == 200 and "ochena" in sw.text.lower()
     assert client.get("/static/icon.svg").status_code == 200
     assert client.get("/static/og.svg").status_code == 200
     icons = client.get("/manifest.webmanifest").json()["icons"]
@@ -1106,7 +1106,7 @@ def test_v320_home_is_chat_owner_secondary():
     assert owner.status_code == 200 and "Owner Login" in owner.text
     assert "Start chatting" not in owner.text  # no separate stranger card
     assert client.get("/stranger").status_code == 200  # alias still works
-    assert client.get("/health").json()["version"] == "3.3.0"
+    assert client.get("/health").json()["version"] == "3.3.1"
 
 def test_v320_reaction_icebreaker_game_and_video_decline():
     seed_trust("uni-a"); seed_trust("uni-b")
