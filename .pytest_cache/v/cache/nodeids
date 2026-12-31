@@ -46,6 +46,7 @@
   "tests/test_app.py::test_v330_campus_streak_meme_validation",
   "tests/test_app.py::test_v330_security_hardening",
   "tests/test_app.py::test_v330_strong_admin_settings_and_human_check",
+  "tests/test_app.py::test_v343_video_visible_light_blur_and_signaling",
   "tests/test_app.py::test_websocket_chat_and_recording_indicator_and_guest_joined",
   "tests/test_app.py::test_websocket_rejects_bad_token",
   "tests/test_app.py::test_websocket_signaling_and_stop"

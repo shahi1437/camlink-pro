@@ -1,4 +1,4 @@
-/* আড্ডামেলা (AddaMela) v3.4.2 — premium clean design system
+/* আড্ডামেলা (AddaMela) v3.4.3 — premium clean design system
    Font: Hind Siliguri / Inter if installed, else system (no external
    dependency — CSP is self-only, page stays fast on mobile data).
    Palette: deep slate-navy + teal accent, one accent, lots of air. */
@@ -313,7 +313,15 @@ body.cinema video{aspect-ratio:auto;height:72vh}
 .watermark{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;
  color:rgba(255,255,255,.34);font-weight:800;letter-spacing:3px;font-size:15px;
  transform:rotate(-14deg);pointer-events:none;text-shadow:0 1px 6px rgba(0,0,0,.5)}
-#remoteVideo{transition:filter .8s;transform:scale(1.09)}
+#remoteVideo{transition:filter .3s}
+#videoBox .video-grid{position:relative;display:block}
+#videoBox .remote-tile video{aspect-ratio:4/3;width:100%}
+#videoBox .local-tile{position:absolute;right:10px;bottom:10px;width:27%;max-width:150px;
+ border:2px solid rgba(255,255,255,.65);border-radius:12px;z-index:3;box-shadow:0 6px 18px rgba(0,0,0,.45)}
+#videoBox .local-tile video{aspect-ratio:3/4}
+.unmute-btn{position:absolute;left:10px;top:10px;z-index:4;margin:0;
+ background:rgba(0,0,0,.65);color:#fff;border:1px solid rgba(255,255,255,.5);
+ border-radius:999px;padding:9px 16px;font-weight:800}
 .sos-btn{background:linear-gradient(135deg,#ef4444,#991b1b);color:#fff;font-weight:800;
  border-radius:999px;padding:13px 26px;font-size:16px;box-shadow:0 8px 24px rgba(220,38,38,.45)}
 .chem{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:700;color:var(--muted)}

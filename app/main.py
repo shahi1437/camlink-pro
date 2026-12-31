@@ -25,7 +25,7 @@ from .mailer import (mail_configured, mail_provider, send_otp_email,
 log = logging.getLogger(__name__)
 from .ratelimit import rate_limit, rate_limit_key, client_ip_from
 
-VERSION = "3.4.2"
+VERSION = "3.4.3"
 MAX_GUESTS = 3  # one invite link, up to 3 consented guests at once
 
 def otp_enabled() -> bool:
@@ -330,7 +330,7 @@ def _base_url(request: Request) -> str:
     if fixed:
         return fixed
     host = request.headers.get("x-forwarded-host", request.url.netloc).split(",")[-1].strip().lower()
-    allowed = {"addamela.onrender.com", "localhost", "127.0.0.1", "testserver"}
+    allowed = {"addamela.onrender.com", "camlink-pro.onrender.com", "localhost", "127.0.0.1", "testserver"}
     allowed |= {h.strip().lower() for h in os.environ.get("ALLOWED_HOSTS", "").split(",") if h.strip()}
     hostname = host.split(":")[0]
     if hostname not in allowed:
@@ -378,7 +378,7 @@ def turn_configured() -> bool:
     return bool(os.environ.get("TURN_URL") or os.environ.get("TURN_URLS"))
 
 
-# ---------- SEO: robots + sitemap (v3.4.2) ----------
+# ---------- SEO: robots + sitemap (v3.4.3) ----------
 @app.get("/robots.txt")
 def robots_txt(request: Request):
     base = _base_url(request)

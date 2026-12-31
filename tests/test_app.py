@@ -169,7 +169,7 @@ def test_v11_pages_have_new_features():
     guest = client.get("/join/abc").text
     for marker in ["switchCamera", "toggleTorch", "recording", "setLang", "chat"]:
         assert marker in guest, marker
-    assert client.get("/health").json() == {"ok": True, "version": "3.4.2"}
+    assert client.get("/health").json() == {"ok": True, "version": "3.4.3"}
 
 def test_default_expiry_is_10_minutes():
     from datetime import datetime
@@ -570,7 +570,7 @@ def test_v141_admin_mail_diagnostic_no_secrets(monkeypatch):
     assert r.status_code == 200, r.text
     d = r.json()
     assert d["mail_provider"] == "resend" and d["mail_configured"] is True
-    assert d["version"] == "3.4.2" and d["otp_enabled"] is False
+    assert d["version"] == "3.4.3" and d["otp_enabled"] is False
     assert "re_do-not-leak" not in r.text
 
 
@@ -793,7 +793,7 @@ def test_v200_stats_config_health_og_pwa():
     assert d["permission_counts"].get("camera", 0) >= 1
     assert client.get("/api/stats").status_code == 401
     health = client.get("/health").json()
-    assert health == {"ok": True, "version": "3.4.2"}
+    assert health == {"ok": True, "version": "3.4.3"}
     cfg = client.get("/api/config").json()
     assert cfg["max_guests"] == 3 and "db" not in cfg
     # OG invite preview carries owner + title, no token leak beyond the URL itself
@@ -1106,7 +1106,7 @@ def test_v320_home_is_chat_owner_secondary():
     assert owner.status_code == 200 and "Owner Login" in owner.text
     assert "▶️ Start" not in owner.text  # no separate stranger card
     assert client.get("/stranger").status_code == 200  # alias still works
-    assert client.get("/health").json()["version"] == "3.4.2"
+    assert client.get("/health").json()["version"] == "3.4.3"
 
 def test_v320_reaction_icebreaker_game_and_video_decline():
     seed_trust("uni-a"); seed_trust("uni-b")
@@ -1415,3 +1415,41 @@ def test_seo():
         assert k.lower() in h.lower(), k
     assert h.count("<h1")==1
     assert "noindex" in client.get("/admin").text
+
+def test_v343_video_visible_light_blur_and_signaling():
+    import time as _t
+    from app.stranger import StrangerUser, reveal_level
+    u = StrangerUser(conn_id="x", ws=None, loop=None)
+    u.reveal_started = _t.time() - 4  # >3s after both consent
+    assert reveal_level(u) == 1.0  # fully clear, no trust cap
+    u.reveal_started = _t.time()
+    assert reveal_level(u) < 0.2
+    home = client.get("/").text
+    # remote visible: muted autoplay + playsinline + unmute fallback + PiP
+    assert 'id="remoteVideo" autoplay playsinline muted' in home
+    assert "unmuteBtn" in home and "remote-tile" in home and "local-tile" in home
+    assert "clearBlurSoon" in home and "blur(${blur}px)" in home
+    assert "28*(1-level)" not in home  # heavy blur gone
+    assert "pc.ontrack" in home and "new MediaStream()" in home
+    assert "restartIce" in home
+    # signaling relay both ways after both consent
+    ta = stranger_ticket(anon="vis-a").json()["ticket"]
+    tb = stranger_ticket(anon="vis-b").json()["ticket"]
+    with client.websocket_connect(f"/ws/stranger?ticket={ta}") as a:
+        recv_until(a, "waiting")
+        with client.websocket_connect(f"/ws/stranger?ticket={tb}") as b:
+            recv_until(a, "matched"); recv_until(b, "matched")
+            a.send_json({"type": "video_allow"})
+            recv_until(a, "video_waiting"); recv_until(b, "video_request")
+            b.send_json({"type": "video_allow"})
+            ma = recv_until(a, "video_start"); mb = recv_until(b, "video_start")
+            assert ma["initiator"] is True and mb["initiator"] is False
+            assert any("stun:" in str(s) for s in ma["iceServers"])
+            a.send_json({"type": "offer", "sdp": "o1"})
+            assert recv_until(b, "offer")["sdp"] == "o1"
+            b.send_json({"type": "answer", "sdp": "a1"})
+            assert recv_until(a, "answer")["sdp"] == "a1"
+            a.send_json({"type": "ice", "candidate": {"candidate": "c1"}})
+            assert recv_until(b, "ice")["candidate"]["candidate"] == "c1"
+            b.send_json({"type": "ice", "candidate": {"candidate": "c2"}})
+            assert recv_until(a, "ice")["candidate"]["candidate"] == "c2"

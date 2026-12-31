@@ -81,7 +81,7 @@ def _post_json(provider: str, url: str, payload: dict, headers: dict, secret: st
     req = urllib.request.Request(
         url, data=json.dumps(payload).encode("utf-8"), method="POST",
         headers={"Content-Type": "application/json", "Accept": "application/json",
-                 "User-Agent": "AddaMela/3.4.2", **headers})
+                 "User-Agent": "AddaMela/3.4.3", **headers})
     try:
         with urllib.request.urlopen(req, timeout=TIMEOUT) as resp:
             status = getattr(resp, "status", 200) or 200

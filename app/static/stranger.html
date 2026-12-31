@@ -82,12 +82,12 @@
 
 <div id="videoBox" hidden>
 <div class="video-grid">
-<div class="video-tile"><video id="remoteVideo" autoplay playsinline></video>
+<div class="video-tile remote-tile"><video id="remoteVideo" autoplay playsinline muted></video><button id="unmuteBtn" class="unmute-btn" onclick="unmuteRemote()" hidden>🔊 Sound</button>
 <div class="watermark" id="watermark"></div><span class="tag">আড্ডামেলা বন্ধু</span></div>
-<div class="video-tile"><video id="localVideo" autoplay playsinline muted></video><span class="tag">আপনি</span></div></div>
+<div class="video-tile local-tile"><video id="localVideo" autoplay playsinline muted></video><span class="tag">আপনি</span></div></div>
 <div class="reveal-bar"><div class="reveal-fill" id="revealFill"></div></div>
 <div class="control-bar">
-<button class="ghost icon-btn wide" onclick="wsSend({type:'video_reblur'})" title="আবার blur">🫥</button>
+<button class="ghost icon-btn wide" onclick="wsSend({type:'video_reblur'});clearBlurSoon()" title="আবার blur">🫥</button>
 <button class="red icon-btn wide" onclick="stopVideo(true)" title="Stop">⏹</button>
 <button class="sos-btn" onclick="sosReport()">🆘 Report</button></div></div>
 
@@ -151,7 +151,7 @@
 <button class="red" onclick="endChat()">⏹ শেষ</button>
 <button onclick="nextStranger()">⏭ Next</button></div>
 </section>
-<p class="center"><small>আড্ডামেলা v3.4.2 · শুধু আসল মানুষ, কোনো AI/bot না</small></p></main>
+<p class="center"><small>আড্ডামেলা v3.4.3 · শুধু আসল মানুষ, কোনো AI/bot না</small></p></main>
 <div class="toast" id="toast"></div>
 <script>
 const $=id=>document.getElementById(id);
@@ -375,26 +375,49 @@ function tapCamera(){if(state!=="chatting"||videoOn||videoPending)return;
 videoPending=true;$("videoBtn").textContent="⏳";wsSend({type:"video_allow"})}
 function acceptVideo(){$("videoAsk").hidden=true;wsSend({type:"video_allow"})}
 function declineVideo(){$("videoAsk").hidden=true;wsSend({type:"video_decline"})}
-function setReveal(level){const blur=Math.round(28*(1-level));
-$("remoteVideo").style.filter=`blur(${blur}px) saturate(${0.55+level*0.45})`;
+let revealTimer=null;
+function setReveal(level){level=Math.max(0,Math.min(1,level));
+const blur=(6*(1-level)).toFixed(1);
+$("remoteVideo").style.filter=level>=1?"none":`blur(${blur}px)`;
 $("revealFill").style.width=Math.round(level*100)+"%"}
-async function startVideo(m){try{
-localStream=await navigator.mediaDevices.getUserMedia({video:true,audio:true});
+function clearBlurSoon(){clearInterval(revealTimer);const t0=Date.now();
+setReveal(0);revealTimer=setInterval(()=>{const l=(Date.now()-t0)/3000;
+setReveal(l);if(l>=1)clearInterval(revealTimer)},100)}
+function unmuteRemote(){const v=$("remoteVideo");v.muted=false;
+v.play().then(()=>{$("unmuteBtn").hidden=true}).catch(()=>{$("unmuteBtn").hidden=false})}
+let remoteStream=null,isInitiator=false,iceRestarted=false;
+async function startVideo(m){isInitiator=!!m.initiator;iceRestarted=false;
+try{
+localStream=await navigator.mediaDevices.getUserMedia({video:{facingMode:"user"},audio:true});
 }catch(e){toast("📹 ✕");wsSend({type:"video_stop"});stopVideo(false);return}
-$("localVideo").srcObject=localStream;
+const lv=$("localVideo");lv.srcObject=localStream;lv.muted=true;
+lv.play().catch(()=>{});
 pc=new RTCPeerConnection({iceServers:m.iceServers||[]});
 localStream.getTracks().forEach(t=>pc.addTrack(t,localStream));
-pc.ontrack=e=>{$("remoteVideo").srcObject=e.streams[0]};
+remoteStream=new MediaStream();
+pc.ontrack=e=>{const v=$("remoteVideo");
+if(e.streams&&e.streams[0]){remoteStream=e.streams[0]}
+else if(!remoteStream.getTracks().includes(e.track)){remoteStream.addTrack(e.track)}
+if(v.srcObject!==remoteStream)v.srcObject=remoteStream;
+v.muted=true;v.play().then(()=>{v.muted=false;
+setTimeout(()=>{if(v.paused){v.muted=true;v.play().catch(()=>{});
+$("unmuteBtn").hidden=false}},350)}).catch(()=>{$("unmuteBtn").hidden=false})};
 pc.onicecandidate=e=>{if(e.candidate)wsSend({type:"ice",candidate:e.candidate})};
-videoOn=true;videoPending=false;setReveal(0);
+pc.oniceconnectionstatechange=async()=>{if(!pc)return;
+if((pc.iceConnectionState==="failed"||pc.iceConnectionState==="disconnected")
+&&isInitiator&&!iceRestarted){iceRestarted=true;
+try{pc.restartIce();const offer=await pc.createOffer({iceRestart:true});
+await pc.setLocalDescription(offer);wsSend({type:"offer",sdp:offer.sdp})}catch(e){}}};
+videoOn=true;videoPending=false;
 $("videoBox").hidden=false;$("liveBadge").hidden=false;$("videoBtn").hidden=true;
+clearBlurSoon();
 if(pendingOffer){const o=pendingOffer;pendingOffer=null;await pc.setRemoteDescription({type:"offer",sdp:o.sdp});const ans=await pc.createAnswer();await pc.setLocalDescription(ans);wsSend({type:"answer",sdp:ans.sdp});flushIce()}
 if(pendingAnswer){const a=pendingAnswer;pendingAnswer=null;await pc.setRemoteDescription({type:"answer",sdp:a.sdp});flushIce()}
 if(m.initiator){const offer=await pc.createOffer();
 await pc.setLocalDescription(offer);wsSend({type:"offer",sdp:offer.sdp})}}
 function stopVideo(notify){if(notify)wsSend({type:"video_stop"});
 localStream?.getTracks().forEach(t=>t.stop());localStream=null;
-pc?.close();pc=null;pendingIce=[];pendingOffer=null;pendingAnswer=null;videoOn=false;videoPending=false;
+pc?.close();pc=null;remoteStream=null;clearInterval(revealTimer);setReveal(1);$("unmuteBtn").hidden=true;pendingIce=[];pendingOffer=null;pendingAnswer=null;videoOn=false;videoPending=false;
 $("videoBox").hidden=true;$("liveBadge").hidden=true;$("videoAsk").hidden=true;
 $("videoBtn").textContent="📹 Video";$("remoteVideo").srcObject=null;$("localVideo").srcObject=null;
 if(state==="chatting")$("videoBtn").hidden=false}

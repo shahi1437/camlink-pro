@@ -539,13 +539,13 @@ async def _end_pair(me: StrangerUser, notify_partner=True, reason="left"):
 
 
 def reveal_level(me: StrangerUser) -> float:
-    """Blur Reveal progress 0..1: chatting clears the blur, time helps.
-    Only counts while BOTH cameras are on (consent flags set)."""
+    """Light blur only for the first ~3 seconds after BOTH consented,
+    then fully clear for everyone (v3.4.3: heavy blur meant partners
+    could not see each other at all)."""
     if not me.reveal_started:
         return 0.0
     elapsed = max(0.0, time.time() - me.reveal_started)
-    cap = 1.0 if me.chats_completed >= 10 else 0.6  # blur until trust
-    return round(min(cap, me.reveal_msgs / 20 * 0.7 + elapsed / 120 * 0.3), 3)
+    return round(min(1.0, elapsed / 3.0), 3)
 
 
 async def _push_reveal(me: StrangerUser, partner: StrangerUser):
@@ -1216,8 +1216,8 @@ async def ws_stranger(websocket: WebSocket, ticket: str = ""):
                     continue
                 me.video_consent = True
                 if partner.video_consent:
-                    # Both accepted: video starts heavily blurred (Blur
-                    # Reveal). First accepter creates the WebRTC offer.
+                    # Both accepted: light blur for ~3s, then clear.
+                    # First accepter creates the WebRTC offer.
                     _reset_reveal(me, partner)
                     me.reveal_started = partner.reveal_started = time.time()
                     await _send(me, {"type": "video_start", "initiator": False,

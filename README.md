@@ -1,5 +1,6 @@
-# আড্ডামেলা (AddaMela) v3.4.2
+# আড্ডামেলা (AddaMela) v3.4.3
 
+> v3.4.3: video-তে একে অপরকে দেখা যাচ্ছিল না — heavy Blur Reveal (28px, নতুন user-এর জন্য কখনো পুরা clear হইত না) বদলে হালকা blur শুধু প্রথম ~3 second, তারপর পুরা clear; remote video বড়, নিজের preview ছোট PiP; muted autoplay + 🔊 unmute fallback (iPhone-এ sound-সহ autoplay আটকায়); ontrack-এ stream fallback, ICE restart।
 > v3.4.2: product-এর নাম **আড্ডামেলা (AddaMela)** — আগের অচেনা (Ochena) নাম সব user-visible জায়গা ও SEO title/meta/JSON-LD থেকে বদলানো হয়েছে (অচেনা নামে আগেই আরেকটা chat app আছে)। URL/repo আগেরটাই (`addamela.onrender.com`), Google verification tag অপরিবর্তিত।
 
 Consent-first invite-link sharing: owner একটা link/QR পাঠায়, guest (Android Chrome / iPhone Safari)
