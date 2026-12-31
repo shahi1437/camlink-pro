@@ -19,12 +19,9 @@
 
 <div id="announceBanner" class="announce" hidden></div>
 <section id="landing">
-<div class="hero"><h1>কার সাথে আড্ডা হবে,<br>কেউ জানে না!</h1>
-<p class="tag">অচেনা মানুষ, এক মিনিটের আড্ডা — ভালো লাগলে আরো থাকো।</p>
-<div id="nightBanner" class="night-banner" hidden></div>
-<div class="online-pulse"><span class="online-dot"></span><span><b id="onlineCount">…</b> জন এখন online</span></div></div>
+<div class="hero"><div style="font-size:72px">💬</div><h1 style="font-size:56px;margin:4px">অচেনা</h1><div class="online-pulse"><span class="online-dot"></span><span><b id="onlineCount">…</b> জন online</span></div><div id="nightBanner" hidden></div></div>
 <div class="card glass">
-<div class="scope-row">
+<details id="filterBox"><summary>⚙️ Filter (optional)</summary><div class="scope-row">
 <button class="scope-btn sel" id="scopeBd" onclick="setScope('bd')">🇧🇩 শুধু বাংলাদেশ</button>
 <button class="scope-btn" id="scopeWorld" onclick="setScope('world')">🌍 সারা বিশ্ব</button></div>
 <h3>আজকের mood</h3>
@@ -45,12 +42,8 @@
 <span>🏠 <b>শুধু আমার জেলা</b> <small>(GPS যাচাই লাগবে)</small></span></label>
 <details><summary>🔑 Reconnect code আছে?</summary>
 <input id="reconnectInput" inputmode="numeric" maxlength="4" placeholder="৪ সংখ্যার code"></details>
-<label class="perm-item"><input type="checkbox" id="ageCheck"><span>আমার বয়স <b>১৮+</b></span></label>
-<div class="field human-check"><label>🤖 আপনি মানুষ তো? <b id="humanQ">…</b></label>
-<div class="chat-bar"><input id="humanAns" inputmode="numeric" maxlength="3" placeholder="উত্তর">
-<button type="button" class="ghost" onclick="loadHuman()">↻</button></div></div>
-<div id="streakLine" class="streak-line" hidden></div>
-<button class="big-btn green" id="startBtn" onclick="startChat()">▶️ Start chatting</button>
+</details><div id="streakLine" class="streak-line" hidden></div>
+<button class="big-btn green" id="startBtn" style="font-size:28px;padding:22px;width:100%" onclick="startChat()">▶️ Start</button><p class="center"><small>Start চাপলেই বোঝা যাবে আপনার বয়স ১৮+</small></p><input id="hp" tabindex="-1" autocomplete="off" style="position:absolute;left:-9999px" aria-hidden="true">
 <p id="landingMsg"></p>
 <p class="center"><small>🚩 Report করলে প্রমাণ admin-এর কাছে যাবে।</small></p>
 </div></section>
@@ -63,7 +56,7 @@
 <div class="spacer"></div>
 <button class="ghost icon-btn" id="videoBtn" onclick="tapCamera()" title="Video call" hidden>📹 Video</button>
 <button class="ghost icon-btn" onclick="blockStranger()" title="Block">🚫</button></div>
-<div class="chem" id="chemRow" hidden><span>❤️ Chemistry</span>
+<div id="waitingBox" hidden><p id="waitingText" style="font-size:20px;text-align:center">মানুষ খুঁজতেছি… আরেকজন এলেই chat শুরু হবে</p><button class="big-btn" style="width:100%" onclick="shareInvite()">🔗 বন্ধুকে invite পাঠান</button></div><div class="chem" id="chemRow" hidden><span>❤️ Chemistry</span>
 <div class="chem-bar"><div class="chem-fill" id="chemFill"></div></div><span id="chemVal">0%</span></div>
 
 <div id="videoBox" hidden>
@@ -127,7 +120,7 @@
 <p id="districtMsg"></p></div>
 
 <div class="chat-bar">
-<button class="ghost icon-btn" id="voiceBtn" title="Hold to talk">🎙</button>
+<button class="ghost icon-btn" onclick="plusMenu.hidden=!plusMenu.hidden" aria-label="More">➕</button><button class="ghost icon-btn" id="voiceBtn" title="Hold to talk" hidden>🎙</button>
 <input id="chatInput" placeholder="মেসেজ লিখুন…" maxlength="1000"
  onkeydown="if(event.key==='Enter')sendChat()" oninput="sendTyping()">
 <button onclick="sendChat()" id="sendBtn" aria-label="Send">➤</button></div>
@@ -137,11 +130,11 @@
 <button class="red" onclick="endChat()">⏹ শেষ</button>
 <button onclick="nextStranger()">⏭ Next</button></div>
 </section>
-<p class="center"><small>অচেনা v3.3.1 · শুধু আসল মানুষ, কোনো AI/bot না</small></p></main>
+<p class="center"><small>অচেনা v3.4.0 · শুধু আসল মানুষ, কোনো AI/bot না</small></p></main>
 <div class="toast" id="toast"></div>
 <script>
 const $=id=>document.getElementById(id);
-let scope="bd",mood="",ws=null,pc=null,localStream=null,pendingIce=[];
+let pendingOffer=null,pendingAnswer=null;let scope="bd",mood="",ws=null,pc=null,localStream=null,pendingIce=[];
 let state="landing",videoOn=false,videoPending=false,typingTimer=null,pingTimer=null;
 let addaLeft=0,addaTimer=null,silentLeft=0,silentTimer=null,strictMode=false,reverifyTimer=null;
 const MOODS={adda:"💬 আড্ডা",mon_kharap:"🌧️ মন খারাপ",study_break:"☕ Study break",
@@ -171,10 +164,6 @@ try{localStorage.setItem("camlink_anon",id)}catch(e){}}return id}
 async function refreshOnline(){try{const d=await fetch("/api/stranger/stats").then(r=>r.json());
 $("onlineCount").textContent=d.online}catch(e){}}
 refreshOnline();setInterval(refreshOnline,12000);
-let humanId="";
-async function loadHuman(){try{const d=await fetch("/api/stranger/human-check").then(r=>r.json());
-humanId=d.challenge_id;$("humanQ").textContent=d.question;$("humanAns").value=""}catch(e){}}
-loadHuman();
 async function loadBanner(){try{const d=await fetch("/api/config").then(r=>r.json());
 const b=$("announceBanner");
 if(d.maintenance_mode){b.hidden=false;b.textContent="🛠️ "+(d.maintenance_message||"Maintenance");
@@ -185,6 +174,8 @@ loadBanner();
 const b=$("nightBanner");b.hidden=false;
 b.textContent=(h>=21&&h<23)?"🌙 রাত ৯টার আড্ডা চলছে — এখনই ঢুকুন!"
  :"🌙 রাত ৯টায় Nightly Adda — সবাই একসাথে আড্ডা"})();
+async function shareInvite(){const url=location.origin+"/";const text="অচেনা-তে আড্ডা দিতে আয়: "+url;
+try{if(navigator.share)await navigator.share({title:"অচেনা",text,url});else{await navigator.clipboard.writeText(url);toast("Link copy হইছে, বন্ধুকে পাঠান")}}catch(e){}}
 function sysMsg(t){const d=document.createElement("div");d.className="sys";d.textContent=t;
 $("msgs").appendChild(d);$("msgs").scrollTop=$("msgs").scrollHeight}
 function chatMsg(t,me){const d=document.createElement("div");d.className="msg "+(me?"me":"them");
@@ -196,8 +187,6 @@ if(!navigator.geolocation)return rej(new Error("GPS নেই"));
 navigator.geolocation.getCurrentPosition(p=>res(p.coords),()=>rej(new Error("GPS পাওয়া যায়নি")),
 {enableHighAccuracy:true,timeout:12000,maximumAge:0})})}
 async function startChat(){
-if(!$("ageCheck").checked){$("landingMsg").textContent="১৮+ ✅ দিন";haptic(60);return}
-if(!$("humanAns").value.trim()){$("landingMsg").textContent="মানুষ যাচাইয়ের উত্তর দিন";$("humanAns").focus();haptic(60);return}
 if($("campusOnly").checked&&!$("campusSel").value){$("landingMsg").textContent="আগে campus বেছে নিন";return}
 strictMode=$("strictCheck").checked;
 const district=$("districtSel").value;
@@ -205,7 +194,7 @@ if(strictMode&&!district){$("landingMsg").textContent="আগে নিজের
 $("startBtn").disabled=true;$("landingMsg").textContent="…";
 try{const body={age_confirmed:true,scope,mood,anon_id:anonId(),district,
 district_strict:strictMode,reconnect_code:$("reconnectInput").value.trim(),
-timezone:Intl.DateTimeFormat().resolvedOptions().timeZone||"",human_check_id:humanId,human_answer:$("humanAns").value.trim(),campus:$("campusSel").value,campus_only:$("campusOnly").checked};
+timezone:Intl.DateTimeFormat().resolvedOptions().timeZone||"",hp:$("hp").value,signals:{tz:Intl.DateTimeFormat().resolvedOptions().timeZone,lang:navigator.language,w:screen.width},campus:$("campusSel").value,campus_only:$("campusOnly").checked};
 if(strictMode){$("landingMsg").textContent="📍 যাচাই হচ্ছে…";
 const c1=await gpsReading();await new Promise(r=>setTimeout(r,3000));
 const c2=await gpsReading();
@@ -219,7 +208,7 @@ sl.textContent="🔥 "+(d.streak_days||0)+" দিন streak · "+(d.badge||"")+
 connectWs(d.ticket);
 clearInterval(reverifyTimer);
 if(strictMode)reverifyTimer=setInterval(reverify,10*60*1000);
-}catch(e){$("landingMsg").textContent=e.message;loadHuman()}
+}catch(e){$("landingMsg").textContent=e.message}
 $("startBtn").disabled=false}
 async function reverify(){try{const c=await gpsReading();
 wsSend({type:"district_reverify",lat:c.latitude,lon:c.longitude,accuracy:c.accuracy})}catch(e){}}
@@ -232,7 +221,7 @@ pingTimer=setInterval(()=>{if(ws&&ws.readyState===1)ws.send(JSON.stringify({type
 function setState(s){state=s;$("landing").hidden=s!=="landing";
 $("chatCard").hidden=s==="landing";
 $("videoBtn").hidden=s!=="chatting"||videoOn;
-$("funBar").hidden=s!=="chatting";$("chemRow").hidden=s!=="chatting";
+$("funBar").hidden=true;$("chemRow").hidden=true;$("waitingBox").hidden=s!=="waiting";$("voiceBtn").hidden=s!=="chatting";
 if(s!=="chatting"){$("plusMenu").hidden=true;$("videoAsk").hidden=true;
 document.querySelectorAll(".panel").forEach(p=>p.hidden=true);stopAdda()}
 $("sendBtn").disabled=s!=="chatting"||silentLeft>0;
@@ -246,7 +235,7 @@ function stopAdda(){clearInterval(addaTimer);$("addaChip").hidden=true;$("extend
 function extendAdda(){wsSend({type:"adda_extend"});toast("⏳ আরো থাকো…")}
 function handle(m){
 if(m.type==="hello"||m.type==="waiting"){setState("waiting");$("skeleton").hidden=false;
-$("partnerTitle").textContent="🔍 আসল মানুষ খুঁজছি… কেউ online না থাকলে অপেক্ষা করতে হবে";$("partnerBadge").hidden=true;$("iceCard").hidden=true}
+$("partnerTitle").textContent="মানুষ খুঁজতেছি…";$("partnerBadge").hidden=true;$("iceCard").hidden=true}
 else if(m.type==="matched"){haptic([25,40,25]);stopVideo(false);setState("chatting");$("skeleton").hidden=true;
 $("msgs").innerHTML="";$("gameMsg").textContent="";$("storyLines").innerHTML="";
 $("chemFill").style.width="0";$("chemVal").textContent="0%";
@@ -314,11 +303,13 @@ else if(m.type==="camera_locked"){videoPending=false;$("videoBtn").textContent="
 toast("📹 আগে ৩টা আড্ডা শেষ করুন ("+m.chats_completed+"/3)")}
 else if(m.type==="video_start"){$("videoAsk").hidden=true;startVideo(m)}
 else if(m.type==="video_stopped"){stopVideo(false)}
+else if(m.type==="offer"&&!pc){pendingOffer=m}
 else if(m.type==="offer"&&pc){pc.setRemoteDescription({type:"offer",sdp:m.sdp}).then(async()=>{
 const ans=await pc.createAnswer();await pc.setLocalDescription(ans);
 wsSend({type:"answer",sdp:ans.sdp});flushIce()}).catch(()=>{})}
+else if(m.type==="answer"&&!pc){pendingAnswer=m}
 else if(m.type==="answer"&&pc){pc.setRemoteDescription({type:"answer",sdp:m.sdp}).then(flushIce).catch(()=>{})}
-else if(m.type==="ice"&&pc){if(pc.remoteDescription)pc.addIceCandidate(m.candidate).catch(()=>{});
+else if(m.type==="ice"){if(pc&&pc.remoteDescription)pc.addIceCandidate(m.candidate).catch(()=>{});
 else pendingIce.push(m.candidate)}}
 function flushIce(){pendingIce.forEach(c=>pc.addIceCandidate(c).catch(()=>{}));pendingIce=[]}
 function wsSend(o){if(ws&&ws.readyState===1)ws.send(JSON.stringify(o))}
@@ -347,7 +338,7 @@ silentTimer=setInterval(()=>{silentLeft--;
 if(silentLeft<=0){clearInterval(silentTimer);toast("🤫 শেষ!");setState(state)}},1000)}
 function nextStranger(){stopVideo(false);$("msgs").innerHTML="";$("iceCard").hidden=true;
 if(state==="ended"||!ws||ws.readyState!==1){startChat();return}
-wsSend({type:"next"});setState("waiting");$("partnerTitle").textContent="🔍 আসল মানুষ খুঁজছি…"}
+wsSend({type:"next"});setState("waiting"); $("partnerTitle").textContent="মানুষ খুঁজতেছি…"}
 function endChat(){stopVideo(false);wsSend({type:"end"})}
 function blockStranger(){if(state!=="chatting")return;if(!confirm("🚫 Block?"))return;
 stopVideo(false);$("msgs").innerHTML="";wsSend({type:"block"})}
@@ -376,11 +367,13 @@ pc.ontrack=e=>{$("remoteVideo").srcObject=e.streams[0]};
 pc.onicecandidate=e=>{if(e.candidate)wsSend({type:"ice",candidate:e.candidate})};
 videoOn=true;videoPending=false;setReveal(0);
 $("videoBox").hidden=false;$("liveBadge").hidden=false;$("videoBtn").hidden=true;
+if(pendingOffer){const o=pendingOffer;pendingOffer=null;await pc.setRemoteDescription({type:"offer",sdp:o.sdp});const ans=await pc.createAnswer();await pc.setLocalDescription(ans);wsSend({type:"answer",sdp:ans.sdp});flushIce()}
+if(pendingAnswer){const a=pendingAnswer;pendingAnswer=null;await pc.setRemoteDescription({type:"answer",sdp:a.sdp});flushIce()}
 if(m.initiator){const offer=await pc.createOffer();
 await pc.setLocalDescription(offer);wsSend({type:"offer",sdp:offer.sdp})}}
 function stopVideo(notify){if(notify)wsSend({type:"video_stop"});
 localStream?.getTracks().forEach(t=>t.stop());localStream=null;
-pc?.close();pc=null;pendingIce=[];videoOn=false;videoPending=false;
+pc?.close();pc=null;pendingIce=[];pendingOffer=null;pendingAnswer=null;videoOn=false;videoPending=false;
 $("videoBox").hidden=true;$("liveBadge").hidden=true;$("videoAsk").hidden=true;
 $("videoBtn").textContent="📹 Video";$("remoteVideo").srcObject=null;$("localVideo").srcObject=null;
 if(state==="chatting")$("videoBtn").hidden=false}

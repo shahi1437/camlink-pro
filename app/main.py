@@ -25,7 +25,7 @@ from .mailer import (mail_configured, mail_provider, send_otp_email,
 log = logging.getLogger(__name__)
 from .ratelimit import rate_limit, rate_limit_key, client_ip_from
 
-VERSION = "3.3.1"
+VERSION = "3.4.0"
 MAX_GUESTS = 3  # one invite link, up to 3 consented guests at once
 
 def otp_enabled() -> bool:

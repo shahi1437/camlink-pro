@@ -1,6 +1,6 @@
-# অচেনা (Ochena) v3.3.1
+# অচেনা (Ochena) v3.4.0
 
-> v3.3.1: product-এর নাম **অচেনা (Ochena)** — আগের CamLink Pro নাম সব user-visible জায়গা থেকে বদলানো হয়েছে। URL/repo আগেরটাই (`camlink-pro.onrender.com`)।
+> v3.4.0: product-এর নাম **অচেনা (Ochena)** — আগের CamLink Pro নাম সব user-visible জায়গা থেকে বদলানো হয়েছে। URL/repo আগেরটাই (`camlink-pro.onrender.com`)।
 
 Consent-first invite-link sharing: owner একটা link/QR পাঠায়, guest (Android Chrome / iPhone Safari)
 নিজে দেখে Allow করলেই শুধু camera, microphone, location, screen, বেছে দেওয়া file/contact share হয়।

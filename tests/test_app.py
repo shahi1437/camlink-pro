@@ -49,7 +49,7 @@ def make_session(headers, perms=None):
 
 def test_health_and_pages():
     assert client.get("/health").json()["ok"] is True
-    assert "Start chatting" in client.get("/").text
+    assert "▶️ Start" in client.get("/").text
     assert "অচেনা" in client.get("/owner").text and "CamLink" not in client.get("/owner").text
     assert "অনুমতি" in client.get("/join/abc").text
 
@@ -169,7 +169,7 @@ def test_v11_pages_have_new_features():
     guest = client.get("/join/abc").text
     for marker in ["switchCamera", "toggleTorch", "recording", "setLang", "chat"]:
         assert marker in guest, marker
-    assert client.get("/health").json() == {"ok": True, "version": "3.3.1"}
+    assert client.get("/health").json() == {"ok": True, "version": "3.4.0"}
 
 def test_default_expiry_is_10_minutes():
     from datetime import datetime
@@ -570,7 +570,7 @@ def test_v141_admin_mail_diagnostic_no_secrets(monkeypatch):
     assert r.status_code == 200, r.text
     d = r.json()
     assert d["mail_provider"] == "resend" and d["mail_configured"] is True
-    assert d["version"] == "3.3.1" and d["otp_enabled"] is False
+    assert d["version"] == "3.4.0" and d["otp_enabled"] is False
     assert "re_do-not-leak" not in r.text
 
 
@@ -793,7 +793,7 @@ def test_v200_stats_config_health_og_pwa():
     assert d["permission_counts"].get("camera", 0) >= 1
     assert client.get("/api/stats").status_code == 401
     health = client.get("/health").json()
-    assert health == {"ok": True, "version": "3.3.1"}
+    assert health == {"ok": True, "version": "3.4.0"}
     cfg = client.get("/api/config").json()
     assert cfg["max_guests"] == 3 and "db" not in cfg
     # OG invite preview carries owner + title, no token leak beyond the URL itself
@@ -974,14 +974,14 @@ def recv_until(ws, mtype, tries=25):
 
 def test_v310_stranger_page_age_and_stats():
     page = client.get("/stranger")
-    assert page.status_code == 200 and "Start chatting" in page.text and "১৮" in page.text
+    assert page.status_code == 200 and "▶️ Start" in page.text and "১৮" in page.text
     assert "Allow camera" not in page.text and "camera access" not in page.text.lower()
     assert stranger_ticket(age=False).status_code == 403  # 18+ gate
     r = stranger_ticket(scope="bd", interests=["adda", "bogus"], country="BD")
     assert r.status_code == 200 and r.json()["country"] == "BD"
     assert r.json()["mood"] == "adda"  # mood match
     assert client.get("/api/stranger/stats").json()["online"] >= 0
-    assert "Start chatting" in client.get("/").text  # home IS the chat
+    assert "▶️ Start" in client.get("/").text  # home IS the chat
     css = client.get("/static/app.css").text
     assert "Hind Siliguri" in css and ".field label" in css  # clean design system
 
@@ -1099,14 +1099,14 @@ def test_v310_contact_filter_unit():
 # ---------- v3.2.0 unified home ----------
 def test_v320_home_is_chat_owner_secondary():
     home = client.get("/").text
-    assert "Start chatting" in home and 'href="/owner"' in home  # small secondary link
+    assert "▶️ Start" in home and 'href="/owner"' in home  # small secondary link
     assert "Allow camera" not in home and "live-banner" not in home
     assert "videoAsk" in home and "iceCard" in home and "gameRow" in home
     owner = client.get("/owner")
     assert owner.status_code == 200 and "Owner Login" in owner.text
-    assert "Start chatting" not in owner.text  # no separate stranger card
+    assert "▶️ Start" not in owner.text  # no separate stranger card
     assert client.get("/stranger").status_code == 200  # alias still works
-    assert client.get("/health").json()["version"] == "3.3.1"
+    assert client.get("/health").json()["version"] == "3.4.0"
 
 def test_v320_reaction_icebreaker_game_and_video_decline():
     seed_trust("uni-a"); seed_trust("uni-b")
@@ -1237,11 +1237,11 @@ def test_v320_adda_extend_and_reconnect_code():
         recv_until(a, "waiting")
         with client.websocket_connect(f"/ws/stranger?ticket={tb}") as b:
             ma = recv_until(a, "matched"); recv_until(b, "matched")
-            assert ma["adda_seconds"] == 60
+            assert ma["adda_seconds"] == 600
             a.send_json({"type": "adda_extend"})
             recv_until(a, "adda_extend_waiting"); recv_until(b, "adda_extend_ask")
             b.send_json({"type": "adda_extend"})
-            assert recv_until(a, "adda_extended")["seconds_left"] > 60
+            assert recv_until(a, "adda_extended")["seconds_left"] > 600
             recv_until(b, "adda_extended")
             a.send_json({"type": "reconnect_request"})
             recv_until(a, "reconnect_waiting"); recv_until(b, "reconnect_ask")
@@ -1266,8 +1266,9 @@ def test_v320_harassment_strike_and_camera_lock():
         recv_until(a, "waiting")
         with client.websocket_connect(f"/ws/stranger?ticket={tb}") as b:
             recv_until(a, "matched"); recv_until(b, "matched")
-            a.send_json({"type": "video_allow"})  # new user: text-only
-            assert recv_until(a, "camera_locked")["type"] == "camera_locked"
+            a.send_json({"type": "video_allow"})  # v3.4: new user video works
+            assert recv_until(a, "video_waiting")["type"] == "video_waiting"
+            recv_until(b, "video_request")
             a.send_json({"type": "chat", "text": "fuck you"})
             assert recv_until(a, "strike")["count"] == 1
             b.send_json({"type": "ping"})  # message never delivered
@@ -1332,15 +1333,15 @@ def test_v330_strong_admin_settings_and_human_check():
         "maintenance_mode": False, "announcement_enabled": False,
         "clear_allowed_districts": True})
     assert len(client.get("/api/stranger/districts").json()["districts"]) == 64
-    # human check required, single-use, wrong answer blocked; no bot fallback
+    # v3.4 ultra simple: no puzzle, honeypot blocked, one-tap join works
     assert client.post("/api/stranger/join", json={
-        "age_confirmed": True, "anon_id": "bot330"}).status_code == 403
-    hf = human_fields(); hf["human_answer"] = "99"
+        "age_confirmed": True, "anon_id": "simple340"}).status_code == 200
     assert client.post("/api/stranger/join", json={
-        "age_confirmed": True, "anon_id": "bot330", **hf}).status_code == 403
+        "age_confirmed": True, "anon_id": "bot340", "hp": "spam"}).status_code == 403
     page = client.get("/").text
-    assert "কোনো AI/bot না" in page and "humanAns" in page and "📹 Video" in page
-    assert "আসল মানুষ খুঁজছি" in page
+    assert "humanAns" not in page and "ageCheck" not in page
+    assert "▶️ Start" in page and "filterBox" in page and "waitingBox" in page
+    assert "মানুষ খুঁজতেছি" in page and "shareInvite" in page
 
 
 def test_v330_security_hardening():

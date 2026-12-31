@@ -143,7 +143,7 @@ DISTRICTS = {
     "netrokona": "বিভাগ: ময়মনসিংহ",
     "sherpur": "বিভাগ: ময়মনসিংহ",
 }
-ADDA_SECONDS = 60
+ADDA_SECONDS = 600
 
 DISTRICT_BOX = {  # slug: (lat_min, lat_max, lon_min, lon_max) coarse
     "dhaka": (23.57, 24.05, 90.17, 90.65),
@@ -633,6 +633,8 @@ class StrangerJoinIn(BaseModel):
     human_answer: str = Field(default="", max_length=10)
     campus: str = Field(default="", max_length=20)
     campus_only: bool = False
+    hp: str = Field(default="", max_length=100)
+    signals: dict = Field(default_factory=dict)
 
 
 _BN = "০১২৩৪৫৬৭৮৯"
@@ -663,20 +665,18 @@ def stranger_join(body: StrangerJoinIn, request: Request):
         raise HTTPException(503, _cfg.get("maintenance_message") or "Maintenance")
     if not body.age_confirmed:
         raise HTTPException(403, "আগে নিশ্চিত করুন আপনার বয়স ১৮+ / Please confirm you are 18 or older")
-    # anti-bot: human check (single-use) + join rate per IP
+    # invisible anti-bot: honeypot + headless UA + join rate. No UI puzzle.
+    if body.hp:
+        raise HTTPException(403, "আবার চেষ্টা করুন")
+    ua = (request.headers.get("user-agent") or "").lower()
+    if any(x in ua for x in ("headless", "phantomjs", "selenium", "puppeteer")):
+        raise HTTPException(403, "আবার চেষ্টা করুন")
     _ip_h0 = hash_ip(client_ip_from(request))
     with _lock:
-        fails = [t for t in _join_hits.get(_ip_h0, []) if time.time() - t < 600]
-        _join_hits[_ip_h0] = fails
-        rec = _human_checks.pop(hash_token(body.human_check_id or ""), None)
-    if len(fails) >= 20:
-        raise HTTPException(429, "অনেকবার ভুল যাচাই — একটু পরে আসুন / Too many failed checks")
-    ans = (body.human_answer or "").translate(_BN_DIGITS).strip()
-    if not rec or rec[1] < time.time() or rec[2] != _ip_h0 or \
-            not ans.isdigit() or hash_token(f"human:{int(ans)}") != rec[0]:
-        with _lock:
-            _join_hits.setdefault(_ip_h0, []).append(time.time())
-        raise HTTPException(403, "মানুষ যাচাই ঠিক হয়নি — আবার চেষ্টা করুন / Human check failed")
+        hits = [t for t in _join_hits.get(_ip_h0, []) if time.time() - t < 600]
+        hits.append(time.time()); _join_hits[_ip_h0] = hits
+    if len(hits) > 60:
+        raise HTTPException(429, "একটু পরে আসুন")
     scope = "bd" if body.scope == "bd" else "world"
     mood = body.mood.strip().lower()
     if mood not in MOODS:
@@ -1213,10 +1213,6 @@ async def ws_stranger(websocket: WebSocket, ticket: str = ""):
             elif mtype == "video_allow" and partner and me.state == "chatting":
                 if me.video_banned or partner.video_banned:
                     await _send(me, {"type": "video_banned"})
-                    continue
-                if me.chats_completed < 3 or partner.chats_completed < 3:
-                    await _send(me, {"type": "camera_locked",
-                                     "chats_completed": me.chats_completed})
                     continue
                 me.video_consent = True
                 if partner.video_consent:

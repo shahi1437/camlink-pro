@@ -1,7 +1,7 @@
-/* অচেনা (Ochena) v3.3.1 service worker.
+/* অচেনা (Ochena) v3.4.0 service worker.
    Caches only the app shell. Pages are network-first.
    /api/ and /ws/ are NEVER cached. */
-const CACHE = "ochena-v3.3.1";
+const CACHE = "ochena-v3.4.0";
 const SHELL = ["/", "/static/app.css", "/static/icon.svg", "/manifest.webmanifest"];
 
 self.addEventListener("install", (event) => {
