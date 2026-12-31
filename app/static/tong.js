@@ -16,7 +16,7 @@ function leaveTong(){const old=tws;tws=null;clearInterval(tongPing);tongVideoOff
   $("tongCard").hidden=true;if(state==="landing")$("landing").hidden=false}
 function tongLine(text,cls,who){const d=el("div",cls);if(who)d.append(el("span","sender",who.icon+" "+who.name));
   d.append(document.createTextNode(text));const box=$("tongMsgs");box.append(d);box.scrollTop=box.scrollHeight}
-function sendTong(){const i=$("tongInput"),t=i.value.trim();if(!t)return;tongSend({type:"chat",text:t});tongLine(t,"msg me");i.value=""}
+function sendTong(){const i=$("tongInput"),t=i.value.trim();if(!t)return;if(tws?.readyState!==1){toast("⏳ বসছি, এক সেকেন্ড…");return}tongSend({type:"chat",text:t});tongLine(t,"msg me");i.value=""}
 function shareTong(){shareText(`☕ টং-এ বসেছি, চলে আয়! টেবিল ${tongCode}`,"/?room="+tongCode)}
 function drawSeats(m){tongMe=m.you;tongCode=m.code;tongMembers=Object.fromEntries(m.members.map(x=>[x.id,x]));
   $("tongTitle").textContent=m.public?"☕ টং দোকান":"🔒 নিজেদের টং";$("tongCodeLine").textContent=`টেবিল ${m.code} · ${bn(m.members.length)}/${bn(m.seats)} জন`;
