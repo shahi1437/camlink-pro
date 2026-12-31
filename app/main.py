@@ -1,4 +1,4 @@
-"""অচেনা (Ochena) - consent-first camera/mic/location/file sharing via invite link.
+"""আড্ডামেলা (AddaMela) - consent-first camera/mic/location/file sharing via invite link.
 No covert access: guest sees exactly what is requested, must tap Allow,
 sees a LIVE indicator, and can stop instantly at any time.
 """
@@ -25,7 +25,7 @@ from .mailer import (mail_configured, mail_provider, send_otp_email,
 log = logging.getLogger(__name__)
 from .ratelimit import rate_limit, rate_limit_key, client_ip_from
 
-VERSION = "3.4.1"
+VERSION = "3.4.2"
 MAX_GUESTS = 3  # one invite link, up to 3 consented guests at once
 
 def otp_enabled() -> bool:
@@ -82,7 +82,7 @@ try:
                 _conn.execute(_text("UPDATE link_sessions SET max_guests = 3"))
 except Exception:
     log.exception("column migration failed (continuing; create_all already ran)")
-app = FastAPI(title="অচেনা (Ochena)", version=VERSION, docs_url=None, redoc_url=None, openapi_url=None)
+app = FastAPI(title="আড্ডামেলা (AddaMela)", version=VERSION, docs_url=None, redoc_url=None, openapi_url=None)
 
 @app.middleware("http")
 async def security_headers(request, call_next):
@@ -286,7 +286,7 @@ class AuthIn(BaseModel):
 class OtpIn(BaseModel):
     email: str; otp: str = ""
 class CreateSessionIn(BaseModel):
-    title: str = Field(default="অচেনা আড্ডা", max_length=200)
+    title: str = Field(default="আড্ডামেলা", max_length=200)
     permissions: list[str] = ["camera", "microphone"]
     expiry_minutes: int = Field(default=10, ge=5, le=1440)
     max_guests: int = Field(default=MAX_GUESTS, ge=1, le=MAX_GUESTS)
@@ -343,16 +343,16 @@ def _base_url(request: Request) -> str:
 @app.get("/join/{token}", response_class=HTMLResponse)
 def join_page(token: str, request: Request, db: Session = Depends(get_db)):
     """Guest page with invite preview (Open Graph) so WhatsApp/Facebook
-    show a nice card: who invited + session title + অচেনা image.
+    show a nice card: who invited + session title + আড্ডামেলা image.
     The preview reveals only owner display name + title, same as the
     consent page itself; no permission is granted by opening the link."""
     import html as _html
-    title, desc = "অচেনা invite", "আপনাকে অচেনা-তে invite করা হয়েছে। Allow না করলে কিছুই চালু হবে না।"
+    title, desc = "আড্ডামেলা invite", "আপনাকে আড্ডামেলা-তে invite করা হয়েছে। Allow না করলে কিছুই চালু হবে না।"
     row = db.query(LinkSession).filter_by(guest_token_hash=hash_token(token)).first()
     if row:
         owner = db.get(Owner, row.owner_id)
-        who = (owner.display_name or "অচেনা") if owner else "অচেনা"
-        title = f"{who} — অচেনা invite"
+        who = (owner.display_name or "আড্ডামেলা") if owner else "আড্ডামেলা"
+        title = f"{who} — আড্ডামেলা invite"
         desc = (f"“{row.title}” · Allow করলেই শুধু camera/mic চালু হবে, "
                 f"যেকোনো সময় বন্ধ করা যাবে। / Nothing turns on until you tap Allow.")
     base = _base_url(request)
@@ -378,7 +378,7 @@ def turn_configured() -> bool:
     return bool(os.environ.get("TURN_URL") or os.environ.get("TURN_URLS"))
 
 
-# ---------- SEO: robots + sitemap (v3.4.1) ----------
+# ---------- SEO: robots + sitemap (v3.4.2) ----------
 @app.get("/robots.txt")
 def robots_txt(request: Request):
     base = _base_url(request)
@@ -425,7 +425,7 @@ def public_config():
 def manifest():
     # PWA manifest: home-screen app keeps its own storage (login stays saved)
     return JSONResponse({
-        "name": "অচেনা (Ochena)", "short_name": "অচেনা",
+        "name": "আড্ডামেলা (AddaMela)", "short_name": "আড্ডামেলা",
         "start_url": "/", "scope": "/", "display": "standalone",
         "background_color": "#0b1026", "theme_color": "#0b1026",
         "description": "অচেনা মানুষের সাথে আড্ডা, invite link এক tap-এ",

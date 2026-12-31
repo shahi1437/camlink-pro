@@ -1,14 +1,14 @@
 <!doctype html><html lang="bn"><head><meta name="robots" content="noindex,nofollow"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="application-name" content="অচেনা">
+<meta name="application-name" content="আড্ডামেলা">
 <meta name="theme-color" content="#0b1026">
-<meta property="og:title" content="অচেনা — Owner Dashboard">
-<meta property="og:description" content="অচেনা invite link">
+<meta property="og:title" content="আড্ডামেলা — Owner Dashboard">
+<meta property="og:description" content="আড্ডামেলা invite link">
 <meta property="og:image" content="/static/og.svg">
 <meta property="og:type" content="website">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="অচেনা">
-<meta name="twitter:description" content="অচেনা invite link">
+<meta name="twitter:title" content="আড্ডামেলা">
+<meta name="twitter:description" content="আড্ডামেলা invite link">
 <meta name="twitter:image" content="/static/og.svg">
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
@@ -16,12 +16,12 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="apple-mobile-web-app-title" content="অচেনা">
+<meta name="apple-mobile-web-app-title" content="আড্ডামেলা">
 <link rel="stylesheet" href="/static/app.css">
 <script>try{document.documentElement.dataset.theme=localStorage.getItem("camlink_theme")||"dark"}catch(e){document.documentElement.dataset.theme="dark"}</script>
-<title>অচেনা — Owner Dashboard</title>
+<title>আড্ডামেলা — Owner Dashboard</title>
 </head><body><main>
-<header><div class="logo">📹</div><div><h1>অচেনা</h1><p class="sub" data-i18n="tagline"></p></div>
+<header><div class="logo">📹</div><div><h1>আড্ডামেলা</h1><p class="sub" data-i18n="tagline"></p></div>
 <div class="spacer"></div>
 <button class="ghost theme-btn" id="themeBtn" onclick="toggleTheme()" aria-label="Theme">☀️</button>
 <button class="ghost" id="installBtn" onclick="installApp()" hidden>📲 Install App</button>
@@ -64,7 +64,7 @@
 <div class="profile" id="profileBox" hidden><div class="avatar" id="profileAvatar">?</div>
 <div><b id="profileName"></b><br><small id="profileEmail"></small></div></div>
 <h2 data-i18n="newInvite"></h2>
-<input id="sessionTitle" value="অচেনা আড্ডা">
+<input id="sessionTitle" value="আড্ডামেলা">
 <input id="presetGuest" placeholder="Guest-er naam age theke (optional)">
 <input id="linkPassword" type="password" placeholder="Link password (optional)">
 <label class="perm-item"><input type="checkbox" id="waitingRoom"> ⏳ Waiting room — ami accept korle tobei guest dhukbe</label>
@@ -312,9 +312,9 @@ connectWs();loadSessions();loadStats()}catch(e){inviteBox.textContent='❌ '+e.m
 async function copyInvite(){try{await navigator.clipboard.writeText(inviteUrl);showToast(t("copied"));
 inviteBox.insertAdjacentHTML("beforeend"," "+t("copied"))}catch(_){}}
 async function shareInvite(){if(navigator.share){
-try{await navigator.share({title:"অচেনা invite",text:"অচেনা invite",url:inviteUrl})}catch(_){}}
+try{await navigator.share({title:"আড্ডামেলা invite",text:"আড্ডামেলা invite",url:inviteUrl})}catch(_){}}
 else copyInvite()}
-function whatsappInvite(){window.open("https://wa.me/?text="+encodeURIComponent("অচেনা invite link: "+inviteUrl),"_blank")}
+function whatsappInvite(){window.open("https://wa.me/?text="+encodeURIComponent("আড্ডামেলা invite link: "+inviteUrl),"_blank")}
 async function enableNotifications(){if(!("Notification" in window)){statusBox.textContent=t("notifDenied");return}
 const p=await Notification.requestPermission();
 statusBox.textContent=p==="granted"?t("notifOn"):t("notifDenied")}
@@ -332,7 +332,7 @@ function notifyGuestJoined(guestName,key){const id=sid+":"+(key??"");
 if(notifiedGuests.has(id))return;notifiedGuests.add(id);beep();
 statusBox.textContent="🔔 "+t("guestJoined")+(guestName?" ("+guestName+")":"");
 showToast("🔔 "+t("guestJoined")+(guestName?" "+guestName:""));
-showNotification("অচেনা",t("guestJoined")+(guestName?" "+guestName:""))}
+showNotification("আড্ডামেলা",t("guestJoined")+(guestName?" "+guestName:""))}
 function showLocation(lat,lon,guestName){mapWrap.hidden=false;const d=0.01;
 mapFrame.src=`https://www.openstreetmap.org/export/embed.html?bbox=${lon-d}%2C${lat-d}%2C${lon+d}%2C${lat+d}&layer=mapnik&marker=${lat}%2C${lon}`;
 mapLink.href=`https://www.openstreetmap.org/?mlat=${lat}&mlon=${lon}#map=16/${lat}/${lon}`;
@@ -365,7 +365,7 @@ rec.onstop=()=>{recorders.delete(key);
 const type=rec.mimeType||"video/webm";const blob=new Blob(chunks,{type});
 const ext=type.includes("mp4")?"mp4":"webm";
 const a=document.createElement("a");a.href=URL.createObjectURL(blob);
-a.download=`ochena-${safeName(peer.name)}-${fileStamp()}.${ext}`;a.click();
+a.download=`addamela-${safeName(peer.name)}-${fileStamp()}.${ext}`;a.click();
 const gv=document.createElement("video");gv.controls=true;gv.src=a.href;
 if(galleryBox.querySelector("small"))galleryBox.innerHTML="";galleryBox.prepend(gv);
 statusBox.textContent=t("recSaved")+" ("+(peer.name||"guest")+")";
@@ -528,7 +528,7 @@ timerBox.textContent="⏱ "+String(Math.floor(s/60)).padStart(2,"0")+":"+String(
 function goFullscreen(){const el=document.querySelector(".guest-tile video")||liveCard;el.requestFullscreen?.()}
 function screenshot(){const v=[...peers.values()][0]?.video;if(!v||!v.videoWidth){showToast("Age guest live ashte hobe");return}
 const c=document.createElement("canvas");c.width=v.videoWidth;c.height=v.videoHeight;c.getContext("2d").drawImage(v,0,0);
-const a=document.createElement("a");a.href=c.toDataURL("image/png");a.download="ochena-screenshot.png";a.click();showToast("📸 Screenshot save hoyeche")}
+const a=document.createElement("a");a.href=c.toDataURL("image/png");a.download="addamela-screenshot.png";a.click();showToast("📸 Screenshot save hoyeche")}
 function floatReaction(e){const d=document.createElement("div");d.className="reaction-float";d.textContent=e;
 d.style.left=(20+Math.random()*60)+"vw";document.body.appendChild(d);setTimeout(()=>d.remove(),2500)}
 function sendReaction(e){floatReaction(e);try{ws?.send(JSON.stringify({type:"reaction",emoji:e}))}catch(_){}}
@@ -555,10 +555,10 @@ function callSummary(){const msgs=[...chatBox.querySelectorAll(".msg")].map(x=>x
 const sum=msgs.length?("📝 Call summary: mot "+msgs.length+" message. Shesh kotha: "+msgs.slice(-3).join(" | "))
 :"📝 Call summary: ekhono chat nai. Guest ashle chat theke summary hobe.";
 addChat(sum,true);showToast(sum)}
-function inviteFriend(){const txt="অচেনা try koro — link khullei join, app install lagbe na: "+location.origin;
+function inviteFriend(){const txt="আড্ডামেলা try koro — link khullei join, app install lagbe na: "+location.origin;
 window.open("https://wa.me/?text="+encodeURIComponent(txt),"_blank")}
 function remindGuest(){if(!inviteUrl){showToast("Age invite link banao");return}
-window.open("https://wa.me/?text="+encodeURIComponent("Mone koriye dilam, অচেনা link ta kholo: "+inviteUrl),"_blank")}
+window.open("https://wa.me/?text="+encodeURIComponent("Mone koriye dilam, আড্ডামেলা link ta kholo: "+inviteUrl),"_blank")}
 async function guestAction(gid,action){try{await api(`/api/sessions/${sid}/guests/${gid}/${action}`,{method:"POST"});
 showToast(action==="approve"?"✅ Guest accept hoyeche":"🚫 Guest block hoyeche");loadSessions()}catch(e){showToast(e.message)}}
 function renderWaiting(guests){const w=(guests||[]).filter(g=>g.status==="waiting");

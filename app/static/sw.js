@@ -1,7 +1,7 @@
-/* অচেনা (Ochena) v3.4.1 service worker.
+/* আড্ডামেলা (AddaMela) v3.4.2 service worker.
    Caches only the app shell. Pages are network-first.
    /api/ and /ws/ are NEVER cached. */
-const CACHE = "ochena-v3.4.1";
+const CACHE = "addamela-v3.4.2";
 const SHELL = ["/", "/static/app.css", "/static/icon.svg", "/manifest.webmanifest"];
 
 self.addEventListener("install", (event) => {
@@ -71,7 +71,7 @@ self.addEventListener("fetch", (event) => {
 });
 
 self.addEventListener("push", (event) => {
-  let title = "অচেনা";
+  let title = "আড্ডামেলা";
   let body = "Guest join করেছেন!";
   try {
     if (event.data) {

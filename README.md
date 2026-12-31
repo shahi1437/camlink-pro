@@ -1,6 +1,6 @@
-# অচেনা (Ochena) v3.4.1
+# আড্ডামেলা (AddaMela) v3.4.2
 
-> v3.4.1: product-এর নাম **অচেনা (Ochena)** — আগের CamLink Pro নাম সব user-visible জায়গা থেকে বদলানো হয়েছে। URL/repo আগেরটাই (`camlink-pro.onrender.com`)।
+> v3.4.2: product-এর নাম **আড্ডামেলা (AddaMela)** — আগের অচেনা (Ochena) নাম সব user-visible জায়গা ও SEO title/meta/JSON-LD থেকে বদলানো হয়েছে (অচেনা নামে আগেই আরেকটা chat app আছে)। URL/repo আগেরটাই (`camlink-pro.onrender.com`), Google verification tag অপরিবর্তিত।
 
 Consent-first invite-link sharing: owner একটা link/QR পাঠায়, guest (Android Chrome / iPhone Safari)
 নিজে দেখে Allow করলেই শুধু camera, microphone, location, screen, বেছে দেওয়া file/contact share হয়।
@@ -108,7 +108,7 @@ Guest যেকোনো সময় বড় লাল বাটনে সব
   পারে ১/২/৩)। প্রত্যেক guest-এর আলাদা consent, আলাদা WebRTC connection, owner-এর
   screen-এ guest grid। একজন বন্ধ করলে বাকিরা চলতে থাকে; ৪র্থ জন "link full" দেখে।
 - **Recording**: সব guest-এর stream একসাথে record, auto-save নাম
-  `ochena-<guest>-<তারিখ-সময়>.webm`; guest-দের screen-এ ⏺ REC আগের মতোই।
+  `addamela-<guest>-<তারিখ-সময়>.webm`; guest-দের screen-এ ⏺ REC আগের মতোই।
 - **PWA**: service worker (`/sw.js`), install button, SVG icon,
   guest-join notification service worker দিয়ে (app খোলা থাকলে)।
 - **বাংলা voice command**: owner page-এ 🎙️ বাটন — "লিংক বানাও" কইলেই invite,
@@ -241,7 +241,7 @@ Root cause: owner had registered/logged in with a non-admin email and there was 
   `autocomplete="username" / "current-password" / "new-password"` so iPhone
   offers to save the password in iCloud Keychain.
 - PWA manifest (`/manifest.webmanifest`) + icon + Apple home-screen meta:
-  "Add to Home Screen" installs অচেনা as an app whose storage (saved
+  "Add to Home Screen" installs আড্ডামেলা as an app whose storage (saved
   login) persists.
 - `GET /api/me` session check returns the logged-in owner (401 if not).
 
@@ -303,7 +303,7 @@ setup. Gmail App Passwords pasted with spaces are auto-cleaned.
 > `onboarding@resend.dev` only delivers to the **Resend account owner's
 > own email**. Other people's OTPs will fail until you either verify a
 > domain in Resend (Domains → Add Domain, then set
-> `MAIL_FROM=অচেনা <otp@your-domain>`) or use Brevo below.
+> `MAIL_FROM=আড্ডামেলা <otp@your-domain>`) or use Brevo below.
 
 ### Brevo alternative (free, sends to anyone after sender verification)
 1. https://www.brevo.com → sign up (free, no card).
