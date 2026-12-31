@@ -67,6 +67,7 @@
 <button class="big-btn green" id="startBtn" style="font-size:28px;padding:22px;width:100%" onclick="startChat()">▶️ Start</button><p class="center"><small>Start চাপলেই বোঝা যাবে আপনার বয়স ১৮+</small></p><input id="hp" tabindex="-1" autocomplete="off" style="position:absolute;left:-9999px" aria-hidden="true">
 <p id="landingMsg"></p>
 <p class="center"><small>🚩 Report করলে প্রমাণ admin-এর কাছে যাবে।</small></p>
+<button class="ghost" style="width:100%" onclick="openFeedback('landing')">💬 মতামত / সমস্যা জানান</button>
 </div></section>
 
 <section id="chatCard" class="card glass" hidden>
@@ -151,7 +152,32 @@
 <button class="red" onclick="endChat()">⏹ শেষ</button>
 <button onclick="nextStranger()">⏭ Next</button></div>
 </section>
-<p class="center"><small>আড্ডামেলা v3.4.3 · শুধু আসল মানুষ, কোনো AI/bot না</small></p></main>
+<p class="center"><small>আড্ডামেলা v3.4.4 · শুধু আসল মানুষ, কোনো AI/bot না</small></p></main>
+<div class="feedback-overlay" id="feedbackModal" hidden>
+<div class="feedback-card" role="dialog" aria-modal="true" aria-labelledby="feedbackTitle">
+<h2 id="feedbackTitle">💬 আপনার মতামত</h2>
+<p><small>নাম/নম্বর লাগবে না — মতামতটা সরাসরি admin-এর কাছে যাবে।</small></p>
+<div class="feedback-stars" id="feedbackStars" aria-label="Rating">
+<button type="button" onclick="setFeedbackRating(1)" aria-label="1 star">☆</button>
+<button type="button" onclick="setFeedbackRating(2)" aria-label="2 stars">☆</button>
+<button type="button" onclick="setFeedbackRating(3)" aria-label="3 stars">☆</button>
+<button type="button" onclick="setFeedbackRating(4)" aria-label="4 stars">☆</button>
+<button type="button" onclick="setFeedbackRating(5)" aria-label="5 stars">☆</button></div>
+<div class="feedback-cats" id="feedbackCats">
+<button type="button" data-cat="problem" onclick="setFeedbackCategory('problem')">🐞 সমস্যা</button>
+<button type="button" data-cat="video" onclick="setFeedbackCategory('video')">📹 Video</button>
+<button type="button" data-cat="chat" onclick="setFeedbackCategory('chat')">💬 Chat</button>
+<button type="button" data-cat="safety" onclick="setFeedbackCategory('safety')">🛡️ Safety</button>
+<button type="button" data-cat="suggestion" onclick="setFeedbackCategory('suggestion')">💡 পরামর্শ</button>
+<button type="button" data-cat="other" onclick="setFeedbackCategory('other')">অন্য</button></div>
+<textarea id="feedbackText" maxlength="1000" rows="4"
+ placeholder="কী সমস্যা হইছে / কী ভালো লাগছে লিখুন… (নাম/নম্বর লিখবেন না)"></textarea>
+<input id="feedbackHp" tabindex="-1" autocomplete="off" style="position:absolute;left:-9999px" aria-hidden="true">
+<p id="feedbackMsg"></p>
+<div class="control-bar">
+<button class="ghost" onclick="closeFeedback()">পরে</button>
+<button class="green" id="feedbackSend" onclick="submitFeedback()">পাঠান ➤</button></div>
+</div></div>
 <div class="toast" id="toast"></div>
 <script>
 const $=id=>document.getElementById(id);
@@ -197,6 +223,41 @@ b.textContent=(h>=21&&h<23)?"🌙 রাত ৯টার আড্ডা চল�
  :"🌙 রাত ৯টায় Nightly Adda — সবাই একসাথে আড্ডা"})();
 async function shareInvite(){const url=location.origin+"/";const text="আড্ডামেলা-তে আড্ডা দিতে আয়: "+url;
 try{if(navigator.share)await navigator.share({title:"আড্ডামেলা",text,url});else{await navigator.clipboard.writeText(url);toast("Link copy হইছে, বন্ধুকে পাঠান")}}catch(e){}}
+/* user feedback (v3.4.4): landing button + prompt after a real chat ends.
+   Anonymous: no name/anon-id is sent. Prompt at most once per browser
+   session, and not again for 7 days after a submitted feedback. */
+let feedbackRating=0,feedbackCategory="other",feedbackSource="landing",hadChat=false;
+function openFeedback(source){feedbackSource=source||"landing";
+$("feedbackMsg").textContent="";$("feedbackModal").hidden=false}
+function closeFeedback(){$("feedbackModal").hidden=true}
+function setFeedbackRating(n){feedbackRating=n;
+[...$("feedbackStars").children].forEach((b,i)=>{
+b.textContent=i<n?"★":"☆";b.classList.toggle("sel",i<n)})}
+function setFeedbackCategory(c){feedbackCategory=c;
+document.querySelectorAll("#feedbackCats button").forEach(b=>
+b.classList.toggle("sel",b.dataset.cat===c))}
+setFeedbackCategory("other");
+async function submitFeedback(){
+if(!feedbackRating){$("feedbackMsg").textContent="আগে ⭐ rating দিন";return}
+$("feedbackSend").disabled=true;$("feedbackMsg").textContent="পাঠানো হচ্ছে…";
+try{const r=await fetch("/api/feedback",{method:"POST",
+headers:{"Content-Type":"application/json"},
+body:JSON.stringify({rating:feedbackRating,category:feedbackCategory,
+message:$("feedbackText").value.trim(),source:feedbackSource,
+hp:$("feedbackHp").value})});
+const d=await r.json().catch(()=>({}));
+if(!r.ok)throw new Error(d.detail||"আবার চেষ্টা করুন");
+try{localStorage.setItem("addamela_feedback_at",String(Date.now()))}catch(e){}
+closeFeedback();toast("💬 ধন্যবাদ! মতামত admin-এর কাছে গেছে");
+feedbackRating=0;setFeedbackRating(0);$("feedbackText").value="";
+}catch(e){$("feedbackMsg").textContent=e.message}
+$("feedbackSend").disabled=false}
+function maybePromptFeedback(){if(!hadChat)return;hadChat=false;
+try{if(sessionStorage.getItem("addamela_feedback_prompted"))return;
+const last=+localStorage.getItem("addamela_feedback_at")||0;
+if(Date.now()-last<7*24*3600*1000)return;
+sessionStorage.setItem("addamela_feedback_prompted","1")}catch(e){}
+setTimeout(()=>openFeedback("after_chat"),600)}
 function sysMsg(t){const d=document.createElement("div");d.className="sys";d.textContent=t;
 $("msgs").appendChild(d);$("msgs").scrollTop=$("msgs").scrollHeight}
 function chatMsg(t,me){const d=document.createElement("div");d.className="msg "+(me?"me":"them");
@@ -257,7 +318,7 @@ function extendAdda(){wsSend({type:"adda_extend"});toast("⏳ আরো থা�
 function handle(m){
 if(m.type==="hello"||m.type==="waiting"){setState("waiting");$("skeleton").hidden=false;
 $("partnerTitle").textContent="মানুষ খুঁজতেছি…";$("partnerBadge").hidden=true;$("iceCard").hidden=true}
-else if(m.type==="matched"){haptic([25,40,25]);stopVideo(false);setState("chatting");$("skeleton").hidden=true;
+else if(m.type==="matched"){hadChat=true;haptic([25,40,25]);stopVideo(false);setState("chatting");$("skeleton").hidden=true;
 $("msgs").innerHTML="";$("gameMsg").textContent="";$("storyLines").innerHTML="";
 $("chemFill").style.width="0";$("chemVal").textContent="0%";
 $("partnerTitle").textContent="আড্ডামেলা বন্ধু";
@@ -307,12 +368,12 @@ else if(m.type==="reconnect_code"){sysMsg("🔑 Reconnect code: "+m.code+" — �
 else if(m.type==="reconnect_ask"){toast("🔑 Partner আবার দেখা করতে চান")}
 else if(m.type==="reconnect_waiting"){toast("🔑…")}
 else if(m.type==="partner_left"){stopVideo(false);setState("ended");
-$("partnerTitle").textContent=m.reason==="timer"?"⏳ সময় শেষ":"চলে গেছেন";sysMsg("⏭ Next")}
+$("partnerTitle").textContent=m.reason==="timer"?"⏳ সময় শেষ":"চলে গেছেন";sysMsg("⏭ Next");maybePromptFeedback()}
 else if(m.type==="ended"){stopVideo(false);setState("ended");
-$("partnerTitle").textContent="শেষ";sysMsg("⏭ Next")}
+$("partnerTitle").textContent="শেষ";sysMsg("⏭ Next");maybePromptFeedback()}
 else if(m.type==="reported"){toast(m.message);stopVideo(false);setState("ended");
-$("partnerTitle").textContent="🆘 Admin-কে পাঠানো হয়েছে"}
-else if(m.type==="blocked_ok"){toast(m.message)}
+$("partnerTitle").textContent="🆘 Admin-কে পাঠানো হয়েছে";maybePromptFeedback()}
+else if(m.type==="blocked_ok"){toast(m.message);hadChat=false}
 else if(m.type==="district_revoked"){toast("📍 যাচাই ব্যর্থ");stopVideo(false);setState("landing")}
 else if(m.type==="pong"){if(m.reveal!==undefined)setReveal(m.reveal);if(m.reverify)reverify()}
 else if(m.type==="reveal"){setReveal(m.level)}

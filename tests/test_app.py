@@ -169,7 +169,7 @@ def test_v11_pages_have_new_features():
     guest = client.get("/join/abc").text
     for marker in ["switchCamera", "toggleTorch", "recording", "setLang", "chat"]:
         assert marker in guest, marker
-    assert client.get("/health").json() == {"ok": True, "version": "3.4.3"}
+    assert client.get("/health").json() == {"ok": True, "version": "3.4.4"}
 
 def test_default_expiry_is_10_minutes():
     from datetime import datetime
@@ -570,7 +570,7 @@ def test_v141_admin_mail_diagnostic_no_secrets(monkeypatch):
     assert r.status_code == 200, r.text
     d = r.json()
     assert d["mail_provider"] == "resend" and d["mail_configured"] is True
-    assert d["version"] == "3.4.3" and d["otp_enabled"] is False
+    assert d["version"] == "3.4.4" and d["otp_enabled"] is False
     assert "re_do-not-leak" not in r.text
 
 
@@ -793,7 +793,7 @@ def test_v200_stats_config_health_og_pwa():
     assert d["permission_counts"].get("camera", 0) >= 1
     assert client.get("/api/stats").status_code == 401
     health = client.get("/health").json()
-    assert health == {"ok": True, "version": "3.4.3"}
+    assert health == {"ok": True, "version": "3.4.4"}
     cfg = client.get("/api/config").json()
     assert cfg["max_guests"] == 3 and "db" not in cfg
     # OG invite preview carries owner + title, no token leak beyond the URL itself
@@ -1106,7 +1106,7 @@ def test_v320_home_is_chat_owner_secondary():
     assert owner.status_code == 200 and "Owner Login" in owner.text
     assert "▶️ Start" not in owner.text  # no separate stranger card
     assert client.get("/stranger").status_code == 200  # alias still works
-    assert client.get("/health").json()["version"] == "3.4.3"
+    assert client.get("/health").json()["version"] == "3.4.4"
 
 def test_v320_reaction_icebreaker_game_and_video_decline():
     seed_trust("uni-a"); seed_trust("uni-b")
@@ -1453,3 +1453,88 @@ def test_v343_video_visible_light_blur_and_signaling():
             assert recv_until(b, "ice")["candidate"]["candidate"] == "c1"
             b.send_json({"type": "ice", "candidate": {"candidate": "c2"}})
             assert recv_until(a, "ice")["candidate"]["candidate"] == "c2"
+
+
+def test_v344_user_feedback_flow():
+    # landing button + after-chat prompt + modal markers
+    home = client.get("/").text
+    for marker in ("openFeedback('landing')", "feedbackModal", "feedbackStars",
+                   "setFeedbackRating", "setFeedbackCategory", "submitFeedback",
+                   "maybePromptFeedback", "after_chat", "💬 মতামত"):
+        assert marker in home, marker
+    assert client.get("/health").json()["version"] == "3.4.4"
+    # validation: rating range, category allowlist, honeypot
+    assert client.post("/api/feedback", json={"rating": 0}).status_code == 422
+    assert client.post("/api/feedback", json={"rating": 6}).status_code == 422
+    assert client.post("/api/feedback", json={
+        "rating": 3, "category": "hack"}).status_code == 422
+    assert client.post("/api/feedback", json={
+        "rating": 3, "hp": "spam"}).status_code == 403
+    # happy path; personal data typed in text is redacted, extra fields ignored
+    r = client.post("/api/feedback", json={
+        "rating": 2, "category": "video", "source": "after_chat",
+        "message": "video clear na, call 01712345678 ba mail a@b.com, ৫ তারা চাই",
+        "email": "should-not-store@example.com", "name": "Secret Name"})
+    assert r.status_code == 200 and r.json()["ok"] is True
+    r2 = client.post("/api/feedback", json={
+        "rating": 5, "category": "suggestion", "source": "landing",
+        "message": "adda valo, aro game chai"})
+    assert r2.status_code == 200
+    # admin only
+    assert client.get("/api/admin/feedback").status_code == 401
+    other = owner_headers("notboss344@gmail.com")
+    assert client.get("/api/admin/feedback", headers=other).status_code == 403
+    boss = owner_headers("shahidurrahmanshahi706@gmail.com")
+    d = client.get("/api/admin/feedback", headers=boss).json()
+    assert d["total"] >= 2 and d["average_rating"] is not None
+    assert d["by_category"].get("video", 0) >= 1
+    row = next(x for x in d["feedback"] if x["category"] == "video")
+    assert row["rating"] == 2 and row["source"] == "after_chat"
+    assert "01712345678" not in row["message"]
+    assert "a@b.com" not in row["message"]
+    assert "should-not-store" not in str(d) and "Secret Name" not in str(d)
+    assert set(row) == {"id", "rating", "category", "message", "source", "at"}
+    # search + filters
+    q = client.get("/api/admin/feedback", headers=boss,
+                   params={"q": "aro game"}).json()["feedback"]
+    assert q and all("aro game" in x["message"] for x in q)
+    q = client.get("/api/admin/feedback", headers=boss,
+                   params={"category": "video", "rating": 2}).json()["feedback"]
+    assert q and all(x["category"] == "video" and x["rating"] == 2 for x in q)
+    assert client.get("/api/admin/feedback", headers=boss,
+                      params={"q": "' OR 1=1 --"}).json()["feedback"] == []
+    # overview carries feedback counts for the admin badge/stat
+    ov = client.get("/api/admin/overview", headers=boss).json()
+    assert ov["feedback_total"] >= 2 and ov["feedback_average"] is not None
+    # admin page has the Feedback tab wired up
+    admin = client.get("/admin").text
+    for marker in ('data-tab="feedback"', "tab-feedback", "loadFeedback",
+                   "deleteFeedback", "fbCategory", "fbRating"):
+        assert marker in admin, marker
+    # delete needs OTP step-up, then works and is audited
+    fid = row["id"]
+    assert client.post("/api/admin/feedback-delete", headers=boss,
+                       json={"feedback_id": fid}).status_code == 403
+    r = client.post("/api/admin/feedback-delete", headers=admin_stepup(boss),
+                    json={"feedback_id": fid})
+    assert r.status_code == 200 and r.json()["deleted"] is True
+    left = client.get("/api/admin/feedback", headers=boss).json()["feedback"]
+    assert all(x["id"] != fid for x in left)
+    assert client.post("/api/admin/feedback-delete", headers=admin_stepup(boss),
+                       json={"feedback_id": fid}).status_code == 404
+    events = [a["event"] for a in
+              client.get("/api/admin/audit", headers=boss).json()["audit"]]
+    assert "admin_feedback_delete" in events
+
+
+def test_v344_feedback_rate_limit():
+    # 10/hour per IP; earlier test already used some, so keep sending
+    # until the limiter trips (bounded loop, must trip within 12 tries)
+    codes = []
+    for i in range(12):
+        codes.append(client.post("/api/feedback", json={
+            "rating": 4, "category": "other",
+            "message": f"rate probe {i}"}).status_code)
+        if codes[-1] == 429:
+            break
+    assert 429 in codes, codes

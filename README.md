@@ -1,5 +1,6 @@
-# আড্ডামেলা (AddaMela) v3.4.3
+# আড্ডামেলা (AddaMela) v3.4.4
 
+> v3.4.4: **user feedback** — landing-এ 💬 মতামত button, আর আসল chat শেষ হইলে একবার feedback popup (⭐ 1-5 rating + category: সমস্যা/Video/Chat/Safety/পরামর্শ/অন্য + লেখা)। Feedback `user_feedback` table-এ জমে, **কোনো personal data নাই** (নাম/email/anon-id/IP/session কিছুই store হয় না; লেখায় নম্বর/email থাকলে redact হয়)। Admin panel-এ নতুন **💬 Feedback tab**: মোট/গড় rating/category count, search + category/rating filter, delete (OTP step-up লাগবে)। Spam আটকাতে honeypot + 10/hour/IP rate limit।
 > v3.4.3: video-তে একে অপরকে দেখা যাচ্ছিল না — heavy Blur Reveal (28px, নতুন user-এর জন্য কখনো পুরা clear হইত না) বদলে হালকা blur শুধু প্রথম ~3 second, তারপর পুরা clear; remote video বড়, নিজের preview ছোট PiP; muted autoplay + 🔊 unmute fallback (iPhone-এ sound-সহ autoplay আটকায়); ontrack-এ stream fallback, ICE restart।
 > v3.4.2: product-এর নাম **আড্ডামেলা (AddaMela)** — আগের অচেনা (Ochena) নাম সব user-visible জায়গা ও SEO title/meta/JSON-LD থেকে বদলানো হয়েছে (অচেনা নামে আগেই আরেকটা chat app আছে)। URL/repo আগেরটাই (`addamela.onrender.com`), Google verification tag অপরিবর্তিত।
 

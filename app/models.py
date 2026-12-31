@@ -130,6 +130,19 @@ class StrangerTrust(Base):
     streak_days = Column(Integer, default=0)      # consecutive good-chat days
     last_good_day = Column(String(10), default="")  # YYYY-MM-DD (Dhaka)
 
+class UserFeedback(Base):
+    """Anonymous user feedback (v3.4.4). No personal data by design:
+    no name/email/anon-id/IP/district/session is stored — only the
+    rating, category, free text, where it was sent from, and time."""
+    __tablename__ = "user_feedback"
+    id = Column(Integer, primary_key=True)
+    rating = Column(Integer, nullable=False)  # 1..5 stars
+    category = Column(String(30), default="other", index=True)
+    message = Column(Text, default="")
+    source = Column(String(20), default="landing")  # landing|after_chat
+    created_at = Column(DateTime(timezone=True), default=now, index=True)
+
+
 class SiteSetting(Base):
     """Admin-controlled settings (announcement/maintenance/districts)."""
     __tablename__ = "site_settings"

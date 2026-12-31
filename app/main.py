@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 
 from .db import Base, engine, get_db, SessionLocal, db_type
 from .models import (Owner, LinkSession, SharedFile, SharedContact, LocationPing,
-                     AuditLog, GuestParticipant, StrangerReport, StrangerBan, now)
+                     AuditLog, GuestParticipant, StrangerReport, StrangerBan, UserFeedback, now)
 from .security import (hash_password, verify_password, hash_token, hash_ip, new_token,
                        make_jwt, verify_jwt, verify_jwt_full, JWT_DAYS,
                        new_otp, hash_otp, verify_otp)
@@ -25,7 +25,7 @@ from .mailer import (mail_configured, mail_provider, send_otp_email,
 log = logging.getLogger(__name__)
 from .ratelimit import rate_limit, rate_limit_key, client_ip_from
 
-VERSION = "3.4.3"
+VERSION = "3.4.4"
 MAX_GUESTS = 3  # one invite link, up to 3 consented guests at once
 
 def otp_enabled() -> bool:
@@ -839,6 +839,60 @@ def audit_list(owner: Owner = Depends(current_owner), db: Session = Depends(get_
              "at": r.created_at.isoformat() if r.created_at else None} for r in rows]
 
 
+# ---------- user feedback (v3.4.4, anonymous, no personal data) ----------
+FEEDBACK_CATEGORIES = {"problem", "video", "chat", "safety", "suggestion", "other"}
+FEEDBACK_SOURCES = {"landing", "after_chat"}
+_EMAIL_RE = re.compile(r"[\w.+-]+@[\w-]+\.[\w.]+")
+# BD mobile in English or Bangla digits, with/without +880 and separators
+_PHONE_RE = re.compile(
+    r"(?:\+?(?:880|৮৮০)[\s-]?|0|০)(?:1|১)[3-9৩-৯][\d০-৯\s-]{7,}[\d০-৯]")
+
+
+def _clean_feedback_text(raw: str) -> str:
+    """Strip control chars and redact any email/phone the user typed in,
+    so feedback rows never carry personal contact data."""
+    text = "".join(ch for ch in (raw or "") if ch in "\n\t" or ord(ch) >= 32)
+    text = _EMAIL_RE.sub("[email সরানো হয়েছে]", text)
+    text = _PHONE_RE.sub("[নম্বর সরানো হয়েছে]", text)
+    return text.strip()[:1000]
+
+
+class FeedbackIn(BaseModel):
+    rating: int = Field(ge=1, le=5)
+    category: str = Field(default="other", max_length=30)
+    message: str = Field(default="", max_length=1000)
+    source: str = Field(default="landing", max_length=20)
+    hp: str = Field(default="", max_length=100)  # honeypot, humans leave empty
+
+
+@app.post("/api/feedback")
+def submit_feedback(body: FeedbackIn, request: Request,
+                    db: Session = Depends(get_db)):
+    # 10/hour per IP (in-memory only; the IP itself is never stored).
+    # Generous for shared mobile NAT, still stops spam floods.
+    rate_limit(request, "feedback", 10, 3600)
+    if body.hp.strip():
+        raise HTTPException(403, "Feedback পাঠানো যায়নি / Could not send feedback")
+    category = (body.category or "other").strip().lower()
+    if category not in FEEDBACK_CATEGORIES:
+        raise HTTPException(422, "Category ঠিক নাই / Invalid category")
+    source = (body.source or "landing").strip().lower()
+    if source not in FEEDBACK_SOURCES:
+        source = "landing"
+    row = UserFeedback(rating=int(body.rating), category=category,
+                       message=_clean_feedback_text(body.message),
+                       source=source)
+    db.add(row)
+    db.commit()
+    return {"ok": True, "message": "ধন্যবাদ! মতামত admin-এর কাছে গেছে।"}
+
+
+def _feedback_row(r):
+    return {"id": r.id, "rating": r.rating, "category": r.category or "other",
+            "message": r.message or "", "source": r.source or "landing",
+            "at": r.created_at.isoformat() if r.created_at else None}
+
+
 # ---------- admin panel (ONLY the predefined admin, OTP-verified) ----------
 def require_admin(request: Request, authorization: str = Header(default=""),
                   db: Session = Depends(get_db)):
@@ -1024,6 +1078,9 @@ def admin_overview(_admin=Depends(require_admin), db: Session = Depends(get_db))
         "health": _admin_health(db),
         "settings": get_settings(db),
         "charts_7day": _charts_7day(db),
+        "feedback_total": db.query(UserFeedback).count(),
+        "feedback_average": (round(float(db.query(func.avg(UserFeedback.rating)).scalar()), 2)
+                             if db.query(UserFeedback).count() else None),
         "reports_pending": db.query(StrangerReport).filter_by(status="pending").count(),
         "reports_total": db.query(StrangerReport).count(),
         "bans_total": db.query(StrangerBan).count(),
@@ -1164,6 +1221,55 @@ def admin_audit(q: str = "", event: str = "", limit: int = 100,
 def admin_bans(_admin=Depends(require_admin), db: Session = Depends(get_db)):
     rows = db.query(StrangerBan).order_by(StrangerBan.id.desc()).limit(200).all()
     return {"bans": [_ban_row(b) for b in rows], "total": len(rows)}
+
+
+@app.get("/api/admin/feedback")
+def admin_feedback(q: str = "", category: str = "", rating: int = 0,
+                   limit: int = 100, _admin=Depends(require_admin),
+                   db: Session = Depends(get_db)):
+    from sqlalchemy import func
+    query = db.query(UserFeedback)
+    if category.strip().lower() in FEEDBACK_CATEGORIES:
+        query = query.filter_by(category=category.strip().lower())
+    if 1 <= rating <= 5:
+        query = query.filter_by(rating=rating)
+    if q.strip():
+        like = f"%{q.strip()[:100]}%"
+        query = query.filter((UserFeedback.message.ilike(like))
+                             | (UserFeedback.category.ilike(like)))
+    rows = (query.order_by(UserFeedback.id.desc())
+            .limit(max(1, min(limit, 500))).all())
+    total = db.query(UserFeedback).count()
+    avg = db.query(func.avg(UserFeedback.rating)).scalar()
+    by_category = dict(db.query(UserFeedback.category,
+                                func.count(UserFeedback.id))
+                       .group_by(UserFeedback.category).all())
+    by_rating = {str(k): v for k, v in
+                 db.query(UserFeedback.rating, func.count(UserFeedback.id))
+                 .group_by(UserFeedback.rating).all()}
+    return {"feedback": [_feedback_row(r) for r in rows],
+            "total": total, "shown": len(rows),
+            "average_rating": round(float(avg), 2) if avg is not None else None,
+            "by_category": by_category, "by_rating": by_rating}
+
+
+class FeedbackDeleteIn(BaseModel):
+    feedback_id: int = Field(gt=0)
+
+
+@app.post("/api/admin/feedback-delete")
+def admin_feedback_delete(body: FeedbackDeleteIn, request: Request,
+                          _admin=Depends(require_admin),
+                          db: Session = Depends(get_db)):
+    require_stepup(request, _admin)  # destructive: same OTP step-up as ban
+    row = db.get(UserFeedback, body.feedback_id)
+    if not row:
+        raise HTTPException(404, "Feedback পাওয়া যায়নি")
+    db.delete(row)
+    audit(db, "admin_feedback_delete", owner_id=_admin.id,
+          detail=f"feedback #{body.feedback_id}")
+    db.commit()
+    return {"ok": True, "deleted": True}
 
 
 class UnbanIn(BaseModel):
