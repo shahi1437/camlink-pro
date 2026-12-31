@@ -1,8 +1,32 @@
-# CamLink Pro v3.2.0
+# CamLink Pro v3.3.0
 
 Consent-first invite-link sharing: owner একটা link/QR পাঠায়, guest (Android Chrome / iPhone Safari)
 নিজে দেখে Allow করলেই শুধু camera, microphone, location, screen, বেছে দেওয়া file/contact share হয়।
 Guest যেকোনো সময় বড় লাল বাটনে সব বন্ধ করতে পারে। গোপনে কিছুই চালু হয় না।
+
+## v3.3.0 — Strong admin + human-only chat
+- **Admin শুধু একজন**: predefined `shahidurrahmanshahi706@gmail.com`,
+  hardcoded, OTP-verified login ছাড়া admin access নেই। কোনো ADMIN_KEY /
+  ADMIN_EMAIL env দিয়ে অন্য admin বানানো যায় না। Password কখনো দেখানো হয় না।
+- **Admin panel**: live dashboard (online/waiting/chatting/video on,
+  জেলা+mood breakdown, auto-refresh), report queue (ছবি+মেসেজ,
+  ban/unban/dismiss), bans list, user list search/filter, ৭ দিনের chart,
+  audit log search, system health (DB/mail/TURN/OTP/uptime),
+  announcement banner, allowed-districts toggle, maintenance mode toggle।
+- **শুধু আসল মানুষ**: কোনো AI/bot chat বা fake partner নেই; কেউ online
+  না থাকলে সৎ waiting। Queue-তে simple human check, join rate-limit,
+  bot-pattern (একই মেসেজ spam / অমানুষিক speed) ধরলে block।
+- **Video**: chat-এর ভিতরে Messenger-এর মতো 📹 Video button, দুইজনের
+  consent ছাড়া চালু হয় না (Blur Reveal আগের মতোই)।
+- **Security hardening**: strict CSP/COOP/CORP headers, CSRF (cross-site
+  POST block), rate limits, admin session ১২ ঘণ্টা, ban/settings-এ admin
+  OTP step-up (১৫ মিনিট), সব admin action audit, IP hashed, log-এ personal
+  data নেই, report ছবি ৩০ দিনে auto-delete, client+server দুই দিকেই
+  validation (server-ই শেষ কথা), SQLi/XSS test, dependency audit+update।
+  সৎ কথা: ১০০% hack-proof বলে কিছু নেই — সর্বোচ্চ শক্ত করা হয়েছে।
+- **18-35 polish**: micro-animations, skeleton loading, haptic feedback,
+  good-chat streak + badge (🌱/📹/🛡️/⭐/👑), রাত ৯টা Nightly Adda banner,
+  optional campus mode (শুধু আমার campus), meme reaction pack (🤣💀🫡🥲)।
 
 ## v3.2.0 — ONE product: stranger chat is home
 - **Home (`/`) = stranger chat**, owner invite dashboard ছোট link-এ (`/owner`),

@@ -25,7 +25,7 @@ from .mailer import (mail_configured, mail_provider, send_otp_email,
 log = logging.getLogger(__name__)
 from .ratelimit import rate_limit, rate_limit_key, client_ip_from
 
-VERSION = "3.2.0"
+VERSION = "3.3.0"
 MAX_GUESTS = 3  # one invite link, up to 3 consented guests at once
 
 def otp_enabled() -> bool:
@@ -62,6 +62,8 @@ try:
                              "session_code": "VARCHAR(12)", "district": "VARCHAR(30)"},
         "stranger_bans": {"kind": "VARCHAR(10) DEFAULT 'full'",
                           "expires_at": "TIMESTAMP WITH TIME ZONE"},
+        "stranger_trust": {"streak_days": "INTEGER DEFAULT 0",
+                           "last_good_day": "VARCHAR(10) DEFAULT ''"},
     }
     _insp = _inspect(engine)
     with engine.begin() as _conn:
@@ -84,6 +86,16 @@ app = FastAPI(title="CamLink Pro", version=VERSION, docs_url=None, redoc_url=Non
 
 @app.middleware("http")
 async def security_headers(request, call_next):
+    # CSRF: cookie-authenticated writes must be same-site. Browsers send
+    # Origin/Sec-Fetch-Site on POST; cross-site values are rejected.
+    if request.method in ("POST", "PUT", "PATCH", "DELETE") and \
+            request.url.path.startswith("/api/"):
+        sfs = request.headers.get("sec-fetch-site", "").lower()
+        origin = request.headers.get("origin", "")
+        host = request.headers.get("x-forwarded-host", request.url.netloc).split(",")[-1].strip().lower()
+        origin_host = origin.split("://", 1)[-1].split("/")[0].lower() if origin else ""
+        if sfs == "cross-site" or (origin_host and origin_host != host):
+            return JSONResponse({"detail": "CSRF check failed"}, status_code=403)
     nonce = _secrets.token_urlsafe(16)
     request.state.csp_nonce = nonce
     resp = await call_next(request)
@@ -99,17 +111,23 @@ async def security_headers(request, call_next):
     resp.headers.setdefault("X-Content-Type-Options", "nosniff")
     resp.headers.setdefault("X-Frame-Options", "DENY")
     resp.headers.setdefault("Referrer-Policy", "no-referrer")
-    resp.headers.setdefault("Permissions-Policy", "camera=(self), microphone=(self), geolocation=(self)")
+    resp.headers.setdefault("Permissions-Policy", "camera=(self), microphone=(self), geolocation=(self), payment=(), usb=(), bluetooth=()")
+    resp.headers.setdefault("Cross-Origin-Opener-Policy", "same-origin")
+    resp.headers.setdefault("Cross-Origin-Resource-Policy", "same-origin")
+    resp.headers.setdefault("X-Permitted-Cross-Domain-Policies", "none")
+    if request.url.path.startswith(("/api/admin", "/api/auth", "/api/me")):
+        resp.headers["Cache-Control"] = "no-store"
     resp.headers["Content-Security-Policy"] = (
         f"default-src 'self'; script-src 'self' 'nonce-{nonce}'; script-src-attr 'unsafe-inline'; "
         "style-src 'self' 'unsafe-inline'; "
         "img-src 'self' data: blob:; media-src 'self' blob: data:; connect-src 'self' wss: ws:; "
-        "font-src 'self' data:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'")
+        "font-src 'self' data:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'; upgrade-insecure-requests")
     if request.url.scheme == "https" or request.headers.get("x-forwarded-proto", "").split(",")[0].strip() == "https":
         resp.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
     return resp
 app.mount("/static", StaticFiles(directory=Path(__file__).parent / "static"), name="static")
-from .stranger import router as _stranger_router, stranger_stats
+from .stranger import router as _stranger_router, stranger_stats, DISTRICTS as _DISTRICTS, MOODS as _MOODS
+from .site_settings import get_settings, save_settings
 app.include_router(_stranger_router)  # v3.2.0 unified stranger chat = home (/), /stranger alias
 
 # live websocket peers: session_id -> {peer_key: (websocket, loop)}
@@ -365,9 +383,13 @@ def health():
 @app.get("/api/config")
 def public_config():
     """Safe public config for the UI (no secrets, no credentials)."""
+    cfg = get_settings()
     return {"version": VERSION, "otp_enabled": otp_enabled(),
             "mail_configured": mail_configured(),
-            "turn_configured": turn_configured(), "max_guests": MAX_GUESTS}
+            "turn_configured": turn_configured(), "max_guests": MAX_GUESTS,
+            "announcement": cfg["announcement_text"] if cfg["announcement_enabled"] else "",
+            "maintenance_mode": bool(cfg["maintenance_mode"]),
+            "maintenance_message": cfg["maintenance_message"]}
 
 @app.get("/manifest.webmanifest")
 def manifest():
@@ -430,9 +452,10 @@ def _auth_ok(owner):
     return resp
 
 GENERIC_AUTH_MSG = "Account thakle login korun, na thakle register korun / If you have an account, login; otherwise register"
+ADMIN_EMAIL = "shahidurrahmanshahi706@gmail.com"  # the ONLY admin, predefined
+
 def _is_admin_email(email: str) -> bool:
-    admin = os.environ.get("ADMIN_EMAIL", "").strip().lower()
-    return bool(admin) and email.strip().lower() == admin
+    return (email or "").strip().lower() == ADMIN_EMAIL
 
 def _send_otp(db, owner, request) -> dict:
     """Generate + mail a fresh OTP. Raises 503/502 with Bangla detail.
@@ -786,29 +809,131 @@ def audit_list(owner: Owner = Depends(current_owner), db: Session = Depends(get_
              "at": r.created_at.isoformat() if r.created_at else None} for r in rows]
 
 
-# ---------- admin panel (site owner only: owner login, ADMIN_KEY fallback) ----------
+# ---------- admin panel (ONLY the predefined admin, OTP-verified) ----------
 def require_admin(request: Request, authorization: str = Header(default=""),
-                  x_admin_key: str = Header(default=""), db: Session = Depends(get_db)):
-    rate_limit(request, "admin", 60)
-    # Easy way: normal owner login. Only the site owner's email counts.
-    token = _bearer_or_cookie(authorization, request)
-    if token:
-        owner = owner_from_token(token, db)
-        if owner:
-            admin_email = os.environ.get("ADMIN_EMAIL", "").strip().lower()
-            if admin_email and owner.email.strip().lower() == admin_email and owner.email_verified:
-                return True
-            if not x_admin_key:
-                raise HTTPException(403, "এই account admin না / This account is not the site admin")
-    # Fallback: ADMIN_KEY header (unchanged).
-    key = os.environ.get("ADMIN_KEY", "")
-    if x_admin_key:
-        if not key:
-            raise HTTPException(503, "Admin key not configured: set ADMIN_KEY env var")
-        if hmac.compare_digest(x_admin_key, key):
-            return True
-        raise HTTPException(401, "Admin key ভুল / Wrong admin key")
-    raise HTTPException(401, "আগে home page-এ নিজের email দিয়ে login করুন, তারপর এখানে আসুন / Login on the home page first")
+                  db: Session = Depends(get_db)):
+    rate_limit(request, "admin", 120)
+    token = authorization.replace("Bearer ", "").strip() or request.cookies.get("camlink_jwt", "")
+    owner = owner_from_token(token, db) if token else None
+    if not owner:
+        raise HTTPException(401, "আগে নিজের Gmail দিয়ে login করুন / Login first")
+    if not _is_admin_email(owner.email):
+        raise HTTPException(403, "এই account admin না / This account is not the site admin")
+    if not owner.email_verified:
+        raise HTTPException(403, "Admin হইতে আগে email OTP verify করতে হইবো / OTP verification required for admin")
+    # admin session expiry: login older than 12h must re-login (user JWT is 30d)
+    try:
+        import base64 as _b64
+        payload = json.loads(_b64.urlsafe_b64decode(
+            token.split(".")[1] + "=" * (-len(token.split(".")[1]) % 4)))
+        if time.time() - int(payload.get("iat", 0)) > 12 * 3600:
+            raise HTTPException(401, "Admin session মেয়াদ শেষ — আবার login করুন / Admin session expired")
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(401, "আবার login করুন / Login again")
+    return owner
+
+# ---- admin OTP step-up for sensitive actions (ban/settings) ----
+_stepup_codes: dict = {}   # owner_id -> (otp_hash, expiry, attempts)
+_stepup_tokens: dict = {}  # token_hash -> (owner_id, expiry)
+STEPUP_TTL = 15 * 60
+
+def require_stepup(request: Request, admin):
+    tok = request.headers.get("x-admin-step-up", "")
+    rec = _stepup_tokens.get(hash_token(tok)) if tok else None
+    if not rec or rec[0] != admin.id or rec[1] < time.time():
+        raise HTTPException(403, "step_up_required: Admin OTP দিয়ে আবার যাচাই করুন")
+
+class StepUpIn(BaseModel):
+    otp: str = Field(default="", max_length=6)
+
+@app.post("/api/admin/step-up/request")
+def admin_stepup_request(request: Request, _admin=Depends(require_admin),
+                         db: Session = Depends(get_db)):
+    rate_limit(request, "admin-stepup", 10)
+    if not otp_test_mode() and not mail_configured():
+        raise HTTPException(503, SMTP_PENDING_MSG)
+    otp = new_otp()
+    _stepup_codes[_admin.id] = (hash_otp(_admin.email, otp), time.time() + 600, 0)
+    if not otp_test_mode():
+        try:
+            send_otp_email(_admin.email, otp)
+        except Exception as e:
+            log.warning("stepup mail failed: %s", type(e).__name__)
+            raise HTTPException(502, "OTP mail পাঠানো যায়নি")
+    audit(db, "admin_stepup_requested", owner_id=_admin.id, ip=client_ip(request))
+    out = {"ok": True, "message": "Admin email-এ OTP পাঠানো হয়েছে"}
+    if otp_test_mode():
+        out["test_otp"] = otp
+    return out
+
+@app.post("/api/admin/step-up/verify")
+def admin_stepup_verify(body: StepUpIn, request: Request,
+                        _admin=Depends(require_admin),
+                        db: Session = Depends(get_db)):
+    rate_limit(request, "admin-stepup", 20)
+    rec = _stepup_codes.get(_admin.id)
+    if not rec or rec[1] < time.time() or rec[2] >= 5:
+        raise HTTPException(410, "OTP মেয়াদ শেষ — নতুন OTP নিন")
+    if not verify_otp(_admin.email, (body.otp or "").strip(), rec[0]):
+        _stepup_codes[_admin.id] = (rec[0], rec[1], rec[2] + 1)
+        audit(db, "admin_stepup_failed", owner_id=_admin.id, ip=client_ip(request))
+        raise HTTPException(401, "OTP ভুল")
+    _stepup_codes.pop(_admin.id, None)
+    tok = new_token()
+    _stepup_tokens[hash_token(tok)] = (_admin.id, time.time() + STEPUP_TTL)
+    audit(db, "admin_stepup_ok", owner_id=_admin.id, ip=client_ip(request))
+    return {"ok": True, "step_up_token": tok, "expires_in_seconds": STEPUP_TTL}
+
+def _purge_old_report_frames(db):
+    """Report evidence images auto-delete after 30 days."""
+    cutoff = now() - timedelta(days=30)
+    n = (db.query(StrangerReport)
+         .filter(StrangerReport.created_at < cutoff,
+                 StrangerReport.frame_data != "")
+         .update({"frame_data": ""}, synchronize_session=False))
+    if n:
+        db.commit()
+    return n
+
+
+_STARTED_AT = time.time()
+
+def _admin_health(db):
+    db_ok = True
+    try:
+        from sqlalchemy import text as _t
+        db.execute(_t("SELECT 1"))
+    except Exception:
+        db_ok = False
+    return {"db": db_type(), "db_ok": db_ok,
+            "mail_provider": mail_provider(), "mail_configured": mail_configured(),
+            "turn_configured": turn_configured(), "otp_enabled": otp_enabled(),
+            "version": VERSION, "uptime_seconds": int(time.time() - _STARTED_AT),
+            "admin_email": ADMIN_EMAIL}
+
+def _charts_7day(db):
+    days = [(now() - timedelta(days=i)).date() for i in range(6, -1, -1)]
+    def per_day(model):
+        counts = {d.isoformat(): 0 for d in days}
+        rows = (db.query(model.created_at)
+                .filter(model.created_at >= now() - timedelta(days=7)).all())
+        for (ts,) in rows:
+            if ts and ts.date().isoformat() in counts:
+                counts[ts.date().isoformat()] += 1
+        return [counts[d.isoformat()] for d in days]
+    return {"labels": [d.isoformat() for d in days],
+            "users": per_day(Owner), "sessions": per_day(LinkSession),
+            "reports": per_day(StrangerReport), "audit": per_day(AuditLog)}
+
+def _ban_row(b):
+    return {"id": b.id, "kind": b.kind or "full",
+            "expires_at": b.expires_at.isoformat() if b.expires_at else None,
+            "permanent": b.expires_at is None,
+            "created_at": b.created_at.isoformat() if b.created_at else None,
+            "ip_hash_prefix": (b.ip_hash or "")[:8],
+            "anon_hash_prefix": (b.anon_hash or "")[:8]}
 
 @app.get("/api/admin/overview")
 def admin_overview(_admin=Depends(require_admin), db: Session = Depends(get_db)):
@@ -862,17 +987,38 @@ def admin_overview(_admin=Depends(require_admin), db: Session = Depends(get_db))
         "users": users,
         "recent_sessions": recent_sessions,
         "audit_summary": audit_counts,
-        "recent_audit": [{"event": r.event, "session_id": r.session_id,
+        "recent_audit": [{"id": r.id, "event": r.event, "detail": r.detail or "", "session_id": r.session_id,
                           "owner_email": owner_map[r.owner_id].email if r.owner_id in owner_map else "",
                           "at": r.created_at.isoformat() if r.created_at else None} for r in recent_audit],
+        "live": stranger_stats(),
+        "health": _admin_health(db),
+        "settings": get_settings(db),
+        "charts_7day": _charts_7day(db),
+        "reports_pending": db.query(StrangerReport).filter_by(status="pending").count(),
+        "reports_total": db.query(StrangerReport).count(),
+        "bans_total": db.query(StrangerBan).count(),
+        "bans": [_ban_row(b) for b in db.query(StrangerBan).order_by(StrangerBan.id.desc()).limit(50).all()],
+        "all_districts": sorted(_DISTRICTS), "all_moods": sorted(_MOODS),
+        "admin_email": ADMIN_EMAIL,
         "note": "Passwords are hashed and never shown / পাসওয়ার্ড hash করা থাকে, কখনো দেখানো হয় না",
     }
 
 @app.get("/api/admin/stranger-reports")
-def admin_stranger_reports(_admin=Depends(require_admin),
+def admin_stranger_reports(status: str = "", q: str = "", limit: int = 50,
+                           _admin=Depends(require_admin),
                            db: Session = Depends(get_db)):
-    rows = (db.query(StrangerReport).order_by(StrangerReport.id.desc())
-            .limit(50).all())
+    _purge_old_report_frames(db)
+    q = q[:100]
+    query = db.query(StrangerReport)
+    if status in ("pending", "confirmed", "dismissed"):
+        query = query.filter_by(status=status)
+    if q.strip():
+        like = f"%{q.strip()}%"
+        query = query.filter((StrangerReport.reason.ilike(like))
+                             | (StrangerReport.district.ilike(like))
+                             | (StrangerReport.session_code.ilike(like))
+                             | (StrangerReport.messages_json.ilike(like)))
+    rows = query.order_by(StrangerReport.id.desc()).limit(max(1, min(limit, 200))).all()
     return {"reports": [{
         "id": r.id, "reason": r.reason, "status": r.status or "pending",
         "messages": json.loads(r.messages_json or "[]"),
@@ -883,12 +1029,13 @@ def admin_stranger_reports(_admin=Depends(require_admin),
 
 
 class BanIn(BaseModel):
-    report_id: int
+    report_id: int = Field(gt=0)
 
 
 @app.post("/api/admin/stranger-ban")
-def admin_stranger_ban(body: BanIn, _admin=Depends(require_admin),
+def admin_stranger_ban(body: BanIn, request: Request, _admin=Depends(require_admin),
                        db: Session = Depends(get_db)):
+    require_stepup(request, _admin)
     r = db.get(StrangerReport, body.report_id)
     if not r:
         raise HTTPException(404, "Report পাওয়া যায়নি")
@@ -897,24 +1044,28 @@ def admin_stranger_ban(body: BanIn, _admin=Depends(require_admin),
                        anon_hash=r.partner_anon_hash or "",
                        kind="full", expires_at=None))
     db.commit()
+    audit(db, "admin_ban", owner_id=_admin.id, detail=f"report #{r.id}")
     return {"ok": True, "banned": True}
 
 
 @app.post("/api/admin/stranger-dismiss")
-def admin_stranger_dismiss(body: BanIn, _admin=Depends(require_admin),
+def admin_stranger_dismiss(body: BanIn, request: Request, _admin=Depends(require_admin),
                            db: Session = Depends(get_db)):
+    require_stepup(request, _admin)
     r = db.get(StrangerReport, body.report_id)
     if not r:
         raise HTTPException(404, "Report পাওয়া যায়নি")
     r.status = "dismissed"
     r.frame_data = ""  # evidence deleted on dismiss
     db.commit()
+    audit(db, "admin_dismiss", owner_id=_admin.id, detail=f"report #{r.id}")
     return {"ok": True}
 
 
 @app.post("/api/admin/stranger-unban")
-def admin_stranger_unban(body: BanIn, _admin=Depends(require_admin),
+def admin_stranger_unban(body: BanIn, request: Request, _admin=Depends(require_admin),
                          db: Session = Depends(get_db)):
+    require_stepup(request, _admin)
     r = db.get(StrangerReport, body.report_id)
     if not r:
         raise HTTPException(404, "Report পাওয়া যায়নি")
@@ -924,7 +1075,120 @@ def admin_stranger_unban(body: BanIn, _admin=Depends(require_admin),
     r.status = "dismissed"
     r.frame_data = ""
     db.commit()
+    audit(db, "admin_unban", owner_id=_admin.id, detail=f"report #{r.id}")
     return {"ok": True, "unbanned": True}
+
+
+@app.get("/api/admin/health")
+def admin_health(_admin=Depends(require_admin), db: Session = Depends(get_db)):
+    return {**_admin_health(db), "live": stranger_stats(),
+            "settings": get_settings(db)}
+
+
+@app.get("/api/admin/users")
+def admin_users(q: str = "", verified: str = "", limit: int = 100,
+                _admin=Depends(require_admin), db: Session = Depends(get_db)):
+    from sqlalchemy import func
+    query = db.query(Owner)
+    if q.strip():
+        like = f"%{q.strip()}%"
+        query = query.filter((Owner.email.ilike(like))
+                             | (Owner.display_name.ilike(like)))
+    if verified in ("1", "true"):
+        query = query.filter_by(email_verified=True)
+    elif verified in ("0", "false"):
+        query = query.filter_by(email_verified=False)
+    owners = query.order_by(Owner.id.desc()).limit(max(1, min(limit, 500))).all()
+    counts = dict(db.query(LinkSession.owner_id, func.count(LinkSession.id))
+                  .group_by(LinkSession.owner_id).all())
+    return {"users": [{"id": o.id, "name": o.display_name or "", "email": o.email,
+                       "email_verified": bool(o.email_verified),
+                       "is_admin": _is_admin_email(o.email),
+                       "registered_at": o.created_at.isoformat() if o.created_at else None,
+                       "last_login_at": o.last_login_at.isoformat() if o.last_login_at else None,
+                       "sessions": counts.get(o.id, 0)} for o in owners],
+            "total": len(owners)}
+
+
+@app.get("/api/admin/audit")
+def admin_audit(q: str = "", event: str = "", limit: int = 100,
+                _admin=Depends(require_admin), db: Session = Depends(get_db)):
+    query = db.query(AuditLog)
+    if event.strip():
+        query = query.filter_by(event=event.strip())
+    if q.strip():
+        like = f"%{q.strip()}%"
+        query = query.filter((AuditLog.event.ilike(like))
+                             | (AuditLog.detail.ilike(like)))
+    rows = query.order_by(AuditLog.id.desc()).limit(max(1, min(limit, 500))).all()
+    owners = {o.id: o.email for o in db.query(Owner).all()}
+    return {"audit": [{"id": r.id, "event": r.event, "detail": r.detail or "",
+                       "session_id": r.session_id,
+                       "owner_email": owners.get(r.owner_id, ""),
+                       "at": r.created_at.isoformat() if r.created_at else None}
+                      for r in rows],
+            "events": sorted({r[0] for r in db.query(AuditLog.event).distinct().all() if r[0]})}
+
+
+@app.get("/api/admin/bans")
+def admin_bans(_admin=Depends(require_admin), db: Session = Depends(get_db)):
+    rows = db.query(StrangerBan).order_by(StrangerBan.id.desc()).limit(200).all()
+    return {"bans": [_ban_row(b) for b in rows], "total": len(rows)}
+
+
+class UnbanIn(BaseModel):
+    ban_id: int = Field(gt=0)
+
+
+@app.post("/api/admin/ban-remove")
+def admin_ban_remove(body: UnbanIn, request: Request, _admin=Depends(require_admin),
+                     db: Session = Depends(get_db)):
+    require_stepup(request, _admin)
+    b = db.get(StrangerBan, body.ban_id)
+    if not b:
+        raise HTTPException(404, "Ban পাওয়া যায়নি")
+    db.delete(b); db.commit()
+    audit(db, "admin_ban_remove", owner_id=_admin.id, detail=f"ban #{body.ban_id}")
+    return {"ok": True}
+
+
+class SettingsIn(BaseModel):
+    announcement_text: str | None = Field(default=None, max_length=300)
+    announcement_enabled: bool | None = None
+    maintenance_mode: bool | None = None
+    maintenance_message: str | None = Field(default=None, max_length=300)
+    allowed_districts: list[str] | None = None  # null in JSON via clear flag below
+    clear_allowed_districts: bool = False
+
+
+@app.get("/api/admin/settings")
+def admin_settings_get(_admin=Depends(require_admin), db: Session = Depends(get_db)):
+    return {"settings": get_settings(db), "all_districts": sorted(_DISTRICTS)}
+
+
+@app.post("/api/admin/settings")
+def admin_settings_set(body: SettingsIn, request: Request, _admin=Depends(require_admin),
+                       db: Session = Depends(get_db)):
+    require_stepup(request, _admin)
+    updates = {}
+    if body.announcement_text is not None:
+        updates["announcement_text"] = body.announcement_text.strip()
+    if body.announcement_enabled is not None:
+        updates["announcement_enabled"] = bool(body.announcement_enabled)
+    if body.maintenance_mode is not None:
+        updates["maintenance_mode"] = bool(body.maintenance_mode)
+    if body.maintenance_message is not None:
+        updates["maintenance_message"] = body.maintenance_message.strip()
+    if body.clear_allowed_districts:
+        updates["allowed_districts"] = None
+    elif body.allowed_districts is not None:
+        chosen = sorted({d.strip().lower() for d in body.allowed_districts
+                         if d.strip().lower() in _DISTRICTS})
+        updates["allowed_districts"] = chosen
+    saved = save_settings(db, updates)
+    audit(db, "admin_settings", owner_id=_admin.id,
+          detail=",".join(sorted(updates)) or "none")
+    return {"ok": True, "settings": saved}
 
 
 # ---------- guest (consent-first, multi-guest up to 3) ----------

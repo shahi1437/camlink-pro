@@ -1,4 +1,4 @@
-"""Unified stranger chat (v3.2.0) — Two Strangers BD-like anonymous random chat.
+"""Unified stranger chat (v3.3.0) — Two Strangers BD-like anonymous random chat.
 
 Anonymous text chat, no account. Safety rules:
 - 18+ confirmation required before a queue ticket is issued.
@@ -6,6 +6,8 @@ Anonymous text chat, no account. Safety rules:
   and never delivered to the stranger.
 - Report (with a short message snapshot for moderation) + block
   (blocked pair is never matched again while the server runs).
+- ONLY real humans: no AI/bot chat, no fake partner. Nobody online
+  means an honest waiting state. Human check + bot-pattern guard on queue/chat.
 - Video is OFF by default and starts only when one side taps the camera
   icon AND the partner accepts (✓). Decline / no browser access leaves
   the text chat untouched. Small LIVE indicator, either side stops
@@ -32,6 +34,15 @@ from .security import hash_ip, hash_token, new_token
 router = APIRouter(tags=["stranger"])
 
 MOODS = {"adda", "mon_kharap", "study_break", "gan", "hashi", "rat_jaga"}
+CAMPUSES = {"diu", "du", "buet", "nsu", "brac", "aiub", "iub", "ewu",
+            "ju", "cu", "ru", "sust", "kuet", "ruet", "other"}
+
+def badge_for(chats: int) -> str:
+    if chats >= 50: return "👑 Adda Legend"
+    if chats >= 25: return "⭐ Adda Star"
+    if chats >= 10: return "🛡️ Trusted"
+    if chats >= 3: return "📹 Camera unlocked"
+    return "🌱 New"
 INTERESTS = MOODS  # legacy alias
 REPORT_REASONS = {"abuse", "spam", "sexual", "scam", "underage", "other"}
 _HARASS_RE = re.compile(
@@ -43,7 +54,7 @@ _HARASS_RE = re.compile(
 def contains_harassment(text: str) -> bool:
     return bool(_HARASS_RE.search(text or ""))
 MAX_TEXT = 1000
-REACTIONS = {"❤️", "😂", "👍", "🔥", "😮", "👏"}
+REACTIONS = {"❤️", "😂", "🤣", "💀", "🫡", "🥲", "🔥", "👏"}  # meme pack
 GAME_CHOICES = {"rock", "paper", "scissors"}
 SONG_GENRES = {"lofi", "band", "folk", "rabindra", "pop"}
 TRUTH_CARDS = [
@@ -203,8 +214,15 @@ DISTRICT_BOX = {  # slug: (lat_min, lat_max, lon_min, lon_max) coarse
 
 
 def allowed_districts() -> set:
-    """Admin may restrict district mode via ALLOWED_DISTRICTS env
-    (comma-separated slugs). Empty = all 64 allowed."""
+    """Admin panel choice (DB) wins; else ALLOWED_DISTRICTS env;
+    empty = all 64 allowed."""
+    try:
+        from .site_settings import get_settings
+        chosen = get_settings().get("allowed_districts")
+        if isinstance(chosen, list):
+            return {x for x in chosen if x in DISTRICTS}
+    except Exception:
+        pass
     raw = os.environ.get("ALLOWED_DISTRICTS", "").strip().lower()
     if not raw:
         return set(DISTRICTS)
@@ -299,6 +317,9 @@ class StrangerUser:
     last_msg_at: float = 0.0
     story_lines: list = field(default_factory=list)
     district: str = ""          # self-declared home district (matching)
+    campus: str = ""
+    campus_only: bool = False
+    streak_days: int = 0
     district_strict: bool = False
     district_verified: bool = False  # ignored: server decides
     lat: float | None = None        # strict queue only; checked then discarded
@@ -325,6 +346,8 @@ class StrangerUser:
     video_consent: bool = False
     game_choice: str = ""
     joined_at: float = field(default_factory=time.time)
+    recent_texts: list = field(default_factory=list)  # (ts, text) bot-pattern guard
+    bot_warnings: int = 0
 
 
 _users: dict[str, StrangerUser] = {}
@@ -334,6 +357,8 @@ _pair_messages: dict[frozenset, deque] = {}    # last messages, for reports
 _tickets: dict[str, tuple] = {}                # hashed ticket -> join info
 _reconnect: dict[str, float] = {}              # hashed 4-digit code -> expiry
 _strikes: dict[str, tuple] = {}                # anon_hash -> (count, ban_until)
+_human_checks: dict[str, tuple] = {}           # hashed id -> (answer_hash, expiry, ip_hash)
+_join_hits: dict[str, list] = {}               # ip_hash -> join timestamps
 _lock = threading.Lock()
 
 
@@ -343,8 +368,23 @@ def online_count() -> int:
 
 def stranger_stats() -> dict:
     with _lock:
-        return {"online": len(_users), "waiting": len(_waiting),
-                "chatting": sum(1 for u in _users.values() if u.state == "chatting")}
+        users = list(_users.values())
+        def breakdown(attr):
+            out = {}
+            for u in users:
+                k = getattr(u, attr) or "—"
+                out[k] = out.get(k, 0) + 1
+            return dict(sorted(out.items(), key=lambda kv: -kv[1]))
+        video_users = sum(1 for u in users if u.video_consent and u.partner_id
+                          and _users.get(u.partner_id) is not None
+                          and _users[u.partner_id].video_consent)
+        return {"online": len(users), "waiting": len(_waiting),
+                "chatting": sum(1 for u in users if u.state == "chatting"),
+                "video_on": video_users // 2, "video_users": video_users,
+                "district_breakdown": breakdown("district"),
+                "mood_breakdown": breakdown("mood"),
+                "scope_breakdown": breakdown("scope"),
+                "strict_online": sum(1 for u in users if u.district_strict)}
 
 
 async def _send(user: StrangerUser, msg: dict):
@@ -375,6 +415,9 @@ def _compatible(a: StrangerUser, b: StrangerUser) -> bool:
     if a.district_strict or b.district_strict:
         if not a.district or a.district != b.district:
             return False
+    if a.campus_only or b.campus_only:
+        if not a.campus or a.campus != b.campus:
+            return False
     if a.reconnect_hash or b.reconnect_hash:
         return bool(a.reconnect_hash) and a.reconnect_hash == b.reconnect_hash
     return True
@@ -388,6 +431,7 @@ def _find_partner(me: StrangerUser):
         return None
     def rank(c):
         return ((2 if me.district and c.district == me.district else 0)
+                + (2 if me.campus and c.campus == me.campus else 0)
                 + (1 if me.mood and c.mood == me.mood else 0))
     return max(candidates, key=rank) if any(rank(c) for c in candidates) \
         else candidates[0]
@@ -433,6 +477,8 @@ async def _try_match(me: StrangerUser):
                             and not u.video_banned,
                             "partner_district": other.district,
                             "partner_district_verified": other.district_verified,
+                            "partner_campus": other.campus,
+                            "partner_badge": badge_for(other.chats_completed),
                             "online": online_count()})
         if me.reconnect_hash:
             with _lock:
@@ -454,6 +500,15 @@ def _count_completed(me, partner):
                     db.add(row)
                 row.chats_completed = int(row.chats_completed or 0) + 1
                 u.chats_completed = row.chats_completed
+                from datetime import datetime as _dt, timezone as _tz, timedelta as _td
+                today = (_dt.now(_tz.utc) + _td(hours=6)).date()
+                last = row.last_good_day or ""
+                if last != today.isoformat():
+                    row.streak_days = (int(row.streak_days or 0) + 1
+                                       if last == (today - _td(days=1)).isoformat()
+                                       else 1)
+                    row.last_good_day = today.isoformat()
+                u.streak_days = int(row.streak_days or 0)
             db.commit()
         finally:
             db.close()
@@ -574,13 +629,54 @@ class StrangerJoinIn(BaseModel):
     lon2: float | None = None
     accuracy2: float | None = None
     timezone: str = Field(default="", max_length=40)
+    human_check_id: str = Field(default="", max_length=80)
+    human_answer: str = Field(default="", max_length=10)
+    campus: str = Field(default="", max_length=20)
+    campus_only: bool = False
 
+
+_BN = "০১২৩৪৫৬৭৮৯"
+def _bn_num(n): return "".join(_BN[int(c)] for c in str(n))
+
+@router.get("/api/stranger/human-check")
+def human_check(request: Request):
+    """Captcha-like simple human check before entering the queue."""
+    rate_limit(request, "human-check", 120)
+    a, b = random.randint(2, 9), random.randint(2, 9)
+    cid = new_token()
+    with _lock:
+        for k in [k for k, v in _human_checks.items() if v[1] < time.time()]:
+            _human_checks.pop(k, None)
+        _human_checks[hash_token(cid)] = (
+            hash_token(f"human:{a + b}"), time.time() + 300,
+            hash_ip(client_ip_from(request)))
+    return {"challenge_id": cid,
+            "question": f"{_bn_num(a)} + {_bn_num(b)} = ?",
+            "expires_in_seconds": 300}
 
 @router.post("/api/stranger/join")
 def stranger_join(body: StrangerJoinIn, request: Request):
     rate_limit(request, "stranger-join", 240)
+    from .site_settings import get_settings
+    _cfg = get_settings()
+    if _cfg.get("maintenance_mode"):
+        raise HTTPException(503, _cfg.get("maintenance_message") or "Maintenance")
     if not body.age_confirmed:
         raise HTTPException(403, "আগে নিশ্চিত করুন আপনার বয়স ১৮+ / Please confirm you are 18 or older")
+    # anti-bot: human check (single-use) + join rate per IP
+    _ip_h0 = hash_ip(client_ip_from(request))
+    with _lock:
+        fails = [t for t in _join_hits.get(_ip_h0, []) if time.time() - t < 600]
+        _join_hits[_ip_h0] = fails
+        rec = _human_checks.pop(hash_token(body.human_check_id or ""), None)
+    if len(fails) >= 20:
+        raise HTTPException(429, "অনেকবার ভুল যাচাই — একটু পরে আসুন / Too many failed checks")
+    ans = (body.human_answer or "").translate(_BN_DIGITS).strip()
+    if not rec or rec[1] < time.time() or rec[2] != _ip_h0 or \
+            not ans.isdigit() or hash_token(f"human:{int(ans)}") != rec[0]:
+        with _lock:
+            _join_hits.setdefault(_ip_h0, []).append(time.time())
+        raise HTTPException(403, "মানুষ যাচাই ঠিক হয়নি — আবার চেষ্টা করুন / Human check failed")
     scope = "bd" if body.scope == "bd" else "world"
     mood = body.mood.strip().lower()
     if mood not in MOODS:
@@ -611,6 +707,7 @@ def stranger_join(body: StrangerJoinIn, request: Request):
         video_banned = any((b.kind or "full") == "video" for b in active)
         trust = _db.get(StrangerTrust, _anon_h)
         chats_completed = int(trust.chats_completed or 0) if trust else 0
+        streak_days = int(trust.streak_days or 0) if trust else 0
     finally:
         _db.close()
     if banned:
@@ -619,6 +716,11 @@ def stranger_join(body: StrangerJoinIn, request: Request):
         _cnt, _until = _strikes.get(_anon_h, (0, 0))
     if _until > time.time():
         raise HTTPException(403, "সাময়িকভাবে বন্ধ — পরে চেষ্টা করুন")
+    campus = body.campus.strip().lower()
+    if campus and campus not in CAMPUSES:
+        raise HTTPException(422, "Campus ঠিক নাই")
+    if body.campus_only and not campus:
+        raise HTTPException(422, "আগে campus বেছে নিন")
     district = body.district.strip().lower()
     if district and district not in allowed_districts():
         raise HTTPException(403, "এই জেলায় এখনো চালু হয়নি")
@@ -692,19 +794,22 @@ def stranger_join(body: StrangerJoinIn, request: Request):
                                          verified,
                                          bool(country and country != "BD"),
                                          district_score, video_banned,
-                                         chats_completed),
+                                         chats_completed, campus,
+                                         bool(body.campus_only), streak_days),
                                         time.time() + 120)
     return {"ticket": ticket, "scope": scope, "mood": mood, "district": district,
             "district_score": district_score,
             "camera_unlocked": chats_completed >= 3 and not video_banned,
-            "chats_completed": chats_completed,
+            "chats_completed": chats_completed, "streak_days": streak_days,
+            "badge": badge_for(chats_completed), "campus": campus,
             "interests": interests,
             "country": country, "online": online_count()}
 
 
 @router.get("/api/stranger/districts")
 def stranger_districts():
-    return {"districts": sorted(allowed_districts())}
+    return {"districts": sorted(allowed_districts()),
+            "all_districts": sorted(DISTRICTS)}
 
 
 @router.get("/api/stranger/stats")
@@ -731,7 +836,8 @@ async def ws_stranger(websocket: WebSocket, ticket: str = ""):
                       district=dist[0], district_strict=dist[1],
                       district_verified=dist[2], ip_mismatch=dist[3],
                       district_score=dist[4], video_banned=dist[5],
-                      chats_completed=dist[6],
+                      chats_completed=dist[6], campus=dist[7],
+                      campus_only=dist[8], streak_days=dist[9],
                       strict_verified_at=time.time() if dist[1] else 0.0)
     with _lock:
         _users[me.conn_id] = me
@@ -780,6 +886,23 @@ async def ws_stranger(websocket: WebSocket, ticket: str = ""):
             elif mtype == "chat" and partner and me.state == "chatting":
                 text = str(msg.get("text", "")).strip()[:MAX_TEXT]
                 if not text:
+                    continue
+                # bot-pattern guard: identical spam / inhuman speed
+                me.recent_texts = [(t, x) for t, x in me.recent_texts
+                                   if ts - t < 60]
+                me.recent_texts.append((ts, text.lower()))
+                same = sum(1 for _t, x in me.recent_texts if x == text.lower())
+                fast = sum(1 for t, _x in me.recent_texts if ts - t < 5)
+                if same >= 5 or fast > 8:
+                    me.bot_warnings += 1
+                    await _send(me, {"type": "bot_blocked",
+                                     "message": "🤖 Bot-এর মতো আচরণ ধরা পড়েছে — আস্তে লিখুন"})
+                    if me.bot_warnings >= 2:
+                        await _end_pair(me, reason="bot")
+                        with _lock:
+                            me.state = "ended"
+                        await websocket.close(code=4429)
+                        return
                     continue
                 if contains_harassment(text):
                     with _lock:

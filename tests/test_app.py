@@ -23,6 +23,12 @@ def owner_headers(email="owner@gmail.com"):
     client.cookies.clear()  # tests use bearer; cookie jar would leak auth
     return headers
 
+def admin_stepup(boss):
+    otp = client.post("/api/admin/step-up/request", headers=boss).json()["test_otp"]
+    tok = client.post("/api/admin/step-up/verify", headers=boss,
+                      json={"otp": otp}).json()["step_up_token"]
+    return {**boss, "X-Admin-Step-Up": tok}
+
 def ws_owner_url(h, sid):
     ticket = client.post(f"/api/sessions/{sid}/ws-ticket", headers=h).json()["ticket"]
     return f"/ws/{sid}?ticket={ticket}"
@@ -163,7 +169,7 @@ def test_v11_pages_have_new_features():
     guest = client.get("/join/abc").text
     for marker in ["switchCamera", "toggleTorch", "recording", "setLang", "chat"]:
         assert marker in guest, marker
-    assert client.get("/health").json() == {"ok": True, "version": "3.2.0"}
+    assert client.get("/health").json() == {"ok": True, "version": "3.3.0"}
 
 def test_default_expiry_is_10_minutes():
     from datetime import datetime
@@ -244,76 +250,57 @@ def test_v112_id_conflicts_and_autoplay_and_expiry():
 
 def test_admin_panel_auth_and_no_passwords():
     import json as _json
-    os.environ["ADMIN_KEY"] = "test-admin-key-123"
-    try:
-        h = owner_headers("admincheck@gmail.com")
-        s = make_session(h)
-        # page loads and states passwords are never shown
-        page = client.get("/admin")
-        assert page.status_code == 200 and "Admin" in page.text
-        assert "never shown" in page.text
-        # no key / wrong key rejected
-        assert client.get("/api/admin/overview").status_code == 401
-        assert client.get("/api/admin/overview", headers={"X-Admin-Key": "wrong"}).status_code == 401
-        # correct key works, user list includes the registered user with last_login
-        r = client.get("/api/admin/overview", headers={"X-Admin-Key": "test-admin-key-123"})
-        assert r.status_code == 200, r.text
-        d = r.json()
-        assert d["total_users"] >= 1 and d["total_sessions"] >= 1
-        me = [u for u in d["users"] if u["email"] == "admincheck@gmail.com"]
-        assert me and me[0]["name"] == "Shahidur" and me[0]["sessions"] >= 1
-        assert me[0]["registered_at"] and me[0]["last_login_at"]
-        assert any(x["id"] == s["id"] for x in d["recent_sessions"])
-        assert isinstance(d["audit_summary"], dict)
-        # NEVER any password or hash anywhere in the response
-        blob = _json.dumps(d).lower()
-        assert "password_hash" not in blob and "password123" not in blob
-        from app.main import SessionLocal
-        from app.models import Owner
-        db = SessionLocal(); row = db.query(Owner).filter_by(email="admincheck@gmail.com").first()
-        assert row.password_hash.lower() not in blob
-        assert row.last_login_at is not None
-        db.close()
-        # login updates last_login_at
-        assert client.post("/api/auth/login", json={"email": "admincheck@gmail.com", "password": "password123"}).status_code == 200
-    finally:
-        os.environ.pop("ADMIN_KEY", None)
-    # without ADMIN_KEY configured, panel API is disabled (503), not open
+    h = owner_headers("admincheck@gmail.com")
+    s = make_session(h)
+    page = client.get("/admin")
+    assert page.status_code == 200 and "Admin" in page.text
+    assert "never shown" in page.text
     client.cookies.clear()
-    assert client.get("/api/admin/overview", headers={"X-Admin-Key": "anything"}).status_code == 503
-
-
-def test_admin_easy_owner_login():
-    # v1.2.1: site owner just logs in normally (no key to copy)
-    os.environ.pop("ADMIN_KEY", None)
-    os.environ["ADMIN_EMAIL"] = "shahidurrahmanshahi706@gmail.com"  # env only, no hardcoded default
+    assert client.get("/api/admin/overview").status_code == 401
+    # no admin key exists anymore; other logged-in user is not admin
+    assert client.get("/api/admin/overview", headers={"X-Admin-Key": "anything"}).status_code == 401
+    assert client.get("/api/admin/overview", headers=h).status_code == 403
     boss = owner_headers("shahidurrahmanshahi706@gmail.com")
     r = client.get("/api/admin/overview", headers=boss)
     assert r.status_code == 200, r.text
-    assert any(u["email"] == "shahidurrahmanshahi706@gmail.com" for u in r.json()["users"])
-    # another logged-in user is NOT admin
-    other = owner_headers("someoneelse@gmail.com")
-    assert client.get("/api/admin/overview", headers=other).status_code == 403
-    # not logged in at all -> 401 with simple instruction
-    assert client.get("/api/admin/overview").status_code == 401
-    # ADMIN_EMAIL env overrides the default
+    d = r.json()
+    assert d["total_users"] >= 1 and d["total_sessions"] >= 1
+    me = [u for u in d["users"] if u["email"] == "admincheck@gmail.com"]
+    assert me and me[0]["name"] == "Shahidur" and me[0]["sessions"] >= 1
+    assert me[0]["registered_at"] and me[0]["last_login_at"]
+    assert any(x["id"] == s["id"] for x in d["recent_sessions"])
+    assert isinstance(d["audit_summary"], dict)
+    blob = _json.dumps(d).lower()
+    assert "password_hash" not in blob and "password123" not in blob
+    from app.main import SessionLocal
+    from app.models import Owner
+    db = SessionLocal(); row = db.query(Owner).filter_by(email="admincheck@gmail.com").first()
+    assert row.password_hash.lower() not in blob
+    assert row.last_login_at is not None
+    db.close()
+    assert client.post("/api/auth/login", json={"email": "admincheck@gmail.com", "password": "password123"}).status_code == 200
+    client.cookies.clear()
+
+
+def test_admin_easy_owner_login():
+    # v3.3.0: ONLY predefined admin, hardcoded; env cannot create another
     os.environ["ADMIN_EMAIL"] = "someoneelse@gmail.com"
-    try:
-        # unverified account with admin email is NOT admin (anti-squatting)
-        assert client.get("/api/admin/overview", headers=other).status_code == 403
-        assert client.get("/api/admin/overview", headers=boss).status_code == 403
-    finally:
-        os.environ.pop("ADMIN_EMAIL", None)
-    # ADMIN_KEY fallback still works
     os.environ["ADMIN_KEY"] = "fallback-key-456"
     try:
-        assert client.get("/api/admin/overview", headers={"X-Admin-Key": "fallback-key-456"}).status_code == 200
-        assert client.get("/api/admin/overview", headers={"X-Admin-Key": "nope"}).status_code == 401
+        boss = owner_headers("shahidurrahmanshahi706@gmail.com")
+        r = client.get("/api/admin/overview", headers=boss)
+        assert r.status_code == 200, r.text
+        assert r.json()["admin_email"] == "shahidurrahmanshahi706@gmail.com"
+        other = owner_headers("someoneelse@gmail.com")
+        assert client.get("/api/admin/overview", headers=other).status_code == 403
+        assert client.get("/api/admin/overview", headers={"X-Admin-Key": "fallback-key-456"}).status_code == 401
     finally:
-        os.environ.pop("ADMIN_KEY", None)
-    # page: auto-uses owner login token, simple Bangla, key collapsed as fallback
+        os.environ.pop("ADMIN_EMAIL", None); os.environ.pop("ADMIN_KEY", None)
+    client.cookies.clear()
+    assert client.get("/api/admin/overview").status_code == 401
     page = client.get("/admin").text
-    assert "camlink_jwt" in page and "details" in page
+    assert "shahidurrahmanshahi706@gmail.com" in page and "adminKey" not in page
+
 
 def test_v122_login_admin_loading_fixes():
     for path in ["/", "/admin", "/join/abc"]:
@@ -578,13 +565,12 @@ def test_v141_https_mail_providers(monkeypatch):
 
 
 def test_v141_admin_mail_diagnostic_no_secrets(monkeypatch):
-    monkeypatch.setenv("ADMIN_KEY", "diag-admin-key")
     monkeypatch.setenv("RESEND_API_KEY", "re_do-not-leak")
-    r = client.get("/api/admin/overview", headers={"X-Admin-Key": "diag-admin-key"})
+    r = client.get("/api/admin/overview", headers=owner_headers("shahidurrahmanshahi706@gmail.com"))
     assert r.status_code == 200, r.text
     d = r.json()
     assert d["mail_provider"] == "resend" and d["mail_configured"] is True
-    assert d["version"] == "3.2.0" and d["otp_enabled"] is False
+    assert d["version"] == "3.3.0" and d["otp_enabled"] is False
     assert "re_do-not-leak" not in r.text
 
 
@@ -807,7 +793,7 @@ def test_v200_stats_config_health_og_pwa():
     assert d["permission_counts"].get("camera", 0) >= 1
     assert client.get("/api/stats").status_code == 401
     health = client.get("/health").json()
-    assert health == {"ok": True, "version": "3.2.0"}
+    assert health == {"ok": True, "version": "3.3.0"}
     cfg = client.get("/api/config").json()
     assert cfg["max_guests"] == 3 and "db" not in cfg
     # OG invite preview carries owner + title, no token leak beyond the URL itself
@@ -908,14 +894,26 @@ def test_v302_second_audit_fixes(monkeypatch):
     assert known.status_code == 200 and "token" not in known.json()
     assert client.post("/api/auth/verify-otp", json={"email": "nobody999@gmail.com", "otp": "123456"}).status_code in (400, 409)
     # admin-email squatting blocked when OTP off + no mail setup
-    monkeypatch.setenv("ADMIN_EMAIL", "boss302@gmail.com")
+    monkeypatch.setenv("ADMIN_EMAIL", "boss302@gmail.com")  # env ignored in v3.3.0
     monkeypatch.delenv("RESEND_API_KEY", raising=False)
     monkeypatch.delenv("BREVO_API_KEY", raising=False)
+    # boss302 is NOT admin anymore: normal simple register
     r = client.post("/api/auth/register", json={"email": "boss302@gmail.com", "password": "password123"})
-    # OTP verification forced for admin email: no token until inbox proof
-    assert r.json().get("otp_required") is True and not r.json().get("token")
-    assert client.post("/api/auth/login", json={"email": "boss302@gmail.com", "password": "password123"}).status_code == 403
+    assert r.json().get("token")
+    client.cookies.clear()
+    # predefined admin: OTP forced, unverified cannot login/admin
+    from app.main import SessionLocal as _SL
+    from app.models import Owner as _O
+    _db = _SL(); _boss = _db.query(_O).filter_by(
+        email="shahidurrahmanshahi706@gmail.com").first()
+    _boss.email_verified = False; _db.commit(); _db.close()
+    assert client.post("/api/auth/login", json={
+        "email": "shahidurrahmanshahi706@gmail.com",
+        "password": "password123"}).status_code == 403
     monkeypatch.delenv("ADMIN_EMAIL", raising=False)
+    _db = _SL(); _boss = _db.query(_O).filter_by(
+        email="shahidurrahmanshahi706@gmail.com").first()
+    _boss.email_verified = True; _db.commit(); _db.close()  # restore for later tests
     # QR canonical host: evil host with real token -> QR encodes our host only
     h = owner_headers("sec302@gmail.com"); s = make_session(h); token = s["guest_token"]
     r = client.get(f"/api/sessions/{s['id']}/qr.svg", headers=h,
@@ -954,10 +952,16 @@ def test_v302_second_audit_fixes(monkeypatch):
     assert ">=" not in req and "fastapi==" in req
 
 # ---------- v3.1.0 stranger mode ----------
+_BN2EN = str.maketrans("০১২৩৪৫৬৭৮৯", "0123456789")
+def human_fields():
+    d = client.get("/api/stranger/human-check").json()
+    a, b = [int(x) for x in d["question"].translate(_BN2EN).replace("= ?", "").split("+")]
+    return {"human_check_id": d["challenge_id"], "human_answer": str(a + b)}
+
 def stranger_ticket(scope="world", interests=None, anon="anon-a", country=None, age=True):
     headers = {"CF-IPCountry": country} if country else {}
     r = client.post("/api/stranger/join", headers=headers, json={
-        "age_confirmed": age, "scope": scope,
+        "age_confirmed": age, "scope": scope, **human_fields(),
         "interests": interests or [], "anon_id": anon})
     return r
 
@@ -1102,7 +1106,7 @@ def test_v320_home_is_chat_owner_secondary():
     assert owner.status_code == 200 and "Owner Login" in owner.text
     assert "Start chatting" not in owner.text  # no separate stranger card
     assert client.get("/stranger").status_code == 200  # alias still works
-    assert client.get("/health").json()["version"] == "3.2.0"
+    assert client.get("/health").json()["version"] == "3.3.0"
 
 def test_v320_reaction_icebreaker_game_and_video_decline():
     seed_trust("uni-a"); seed_trust("uni-b")
@@ -1144,7 +1148,7 @@ def test_v320_reaction_icebreaker_game_and_video_decline():
 # ---------- v3.2.0 full feature set ----------
 def join_raw(body):
     return client.post("/api/stranger/join", json={
-        "age_confirmed": True, "scope": "world", **body})
+        "age_confirmed": True, "scope": "world", **human_fields(), **body})
 
 def test_v320_mood_and_district_matching():
     assert len(client.get("/api/stranger/districts").json()["districts"]) == 64
@@ -1286,11 +1290,118 @@ def test_v320_sos_report_ban_escalation_admin():
     # 1 report = 24h video ban for the offender
     r = join_raw({"anon_id": "sos-b"})
     assert r.status_code == 200 and r.json()["camera_unlocked"] is False
-    os.environ["ADMIN_EMAIL"] = "shahidurrahmanshahi706@gmail.com"
     h = owner_headers("shahidurrahmanshahi706@gmail.com")
     reports = client.get("/api/admin/stranger-reports", headers=h).json()["reports"]
     assert reports and reports[0]["frame"].startswith("data:image/jpeg")
     rid = reports[0]["id"]
-    assert client.post("/api/admin/stranger-unban", headers=h,
+    assert client.post("/api/admin/stranger-unban", headers=admin_stepup(h),
                        json={"report_id": rid}).json()["unbanned"] is True
     assert join_raw({"anon_id": "sos-b"}).json()["camera_unlocked"] is True
+
+
+def test_v330_strong_admin_settings_and_human_check():
+    boss = owner_headers("shahidurrahmanshahi706@gmail.com")
+    boss_su = admin_stepup(boss)
+    d = client.get("/api/admin/overview", headers=boss).json()
+    for k in ("live", "health", "settings", "charts_7day", "bans",
+              "all_districts", "reports_pending"):
+        assert k in d, k
+    assert len(d["charts_7day"]["labels"]) == 7
+    assert set(d["live"]) >= {"online", "waiting", "chatting", "video_on",
+                              "district_breakdown", "mood_breakdown"}
+    assert d["health"]["db_ok"] is True and "turn_configured" in d["health"]
+    # search/filter endpoints
+    u = client.get("/api/admin/users", headers=boss,
+                   params={"q": "shahidurrahmanshahi706"}).json()["users"]
+    assert u and u[0]["is_admin"] is True
+    assert client.get("/api/admin/audit", headers=boss).json()["audit"] is not None
+    assert client.get("/api/admin/bans", headers=boss).status_code == 200
+    other = owner_headers("notboss330@gmail.com")
+    assert client.get("/api/admin/settings", headers=other).status_code == 403
+    # announcement + maintenance + districts control
+    r = client.post("/api/admin/settings", headers=boss_su, json={
+        "announcement_enabled": True, "announcement_text": "আজ আড্ডা জমবে!",
+        "allowed_districts": ["brahmanbaria", "dhaka", "bogus"]})
+    assert r.json()["settings"]["allowed_districts"] == ["brahmanbaria", "dhaka"]
+    assert client.get("/api/config").json()["announcement"] == "আজ আড্ডা জমবে!"
+    assert set(client.get("/api/stranger/districts").json()["districts"]) == {"brahmanbaria", "dhaka"}
+    assert join_raw({"anon_id": "dist330", "district": "sylhet"}).status_code == 403
+    client.post("/api/admin/settings", headers=boss_su, json={"maintenance_mode": True})
+    assert join_raw({"anon_id": "maint330"}).status_code == 503
+    client.post("/api/admin/settings", headers=boss_su, json={
+        "maintenance_mode": False, "announcement_enabled": False,
+        "clear_allowed_districts": True})
+    assert len(client.get("/api/stranger/districts").json()["districts"]) == 64
+    # human check required, single-use, wrong answer blocked; no bot fallback
+    assert client.post("/api/stranger/join", json={
+        "age_confirmed": True, "anon_id": "bot330"}).status_code == 403
+    hf = human_fields(); hf["human_answer"] = "99"
+    assert client.post("/api/stranger/join", json={
+        "age_confirmed": True, "anon_id": "bot330", **hf}).status_code == 403
+    page = client.get("/").text
+    assert "কোনো AI/bot না" in page and "humanAns" in page and "📹 Video" in page
+    assert "আসল মানুষ খুঁজছি" in page
+
+
+def test_v330_security_hardening():
+    boss = owner_headers("shahidurrahmanshahi706@gmail.com")
+    # headers + CSP
+    r = client.get("/admin")
+    assert "frame-ancestors 'none'" in r.headers["content-security-policy"]
+    assert r.headers["x-frame-options"] == "DENY"
+    assert r.headers["cross-origin-opener-policy"] == "same-origin"
+    # CSRF: cross-site POST rejected, same-site allowed
+    assert client.post("/api/admin/settings", headers={
+        **admin_stepup(boss), "Origin": "https://evil.example.com"},
+        json={"announcement_enabled": False}).status_code == 403
+    # step-up required for sensitive actions
+    assert client.post("/api/admin/settings", headers=boss,
+                       json={"announcement_enabled": False}).status_code == 403
+    assert client.post("/api/admin/stranger-ban", headers=boss,
+                       json={"report_id": 1}).status_code == 403
+    # SQLi / XSS probes are inert (parameterized queries, escaped output)
+    q = client.get("/api/admin/users", headers=boss,
+                   params={"q": "' OR 1=1 --"}).json()
+    assert q["users"] == []
+    page = client.get('/join/"><script>alert(1)</script>').text
+    assert "<script>alert(1)" not in page
+    # report frame auto-delete after 30 days
+    from datetime import timedelta as _td
+    from app.main import SessionLocal
+    from app.models import StrangerReport, now as _now
+    db = SessionLocal()
+    old = StrangerReport(reason="abuse", frame_data="data:image/jpeg;base64,x",
+                         created_at=_now() - _td(days=31))
+    db.add(old); db.commit(); oid = old.id; db.close()
+    client.get("/api/admin/stranger-reports", headers=boss)
+    db = SessionLocal()
+    assert db.get(StrangerReport, oid).frame_data == ""
+    db.close()
+    # admin actions audited
+    events = [a["event"] for a in
+              client.get("/api/admin/audit", headers=boss).json()["audit"]]
+    assert "admin_stepup_ok" in events
+
+def test_v330_campus_streak_meme_validation():
+    assert join_raw({"anon_id": "camp-x", "campus": "hogwarts"}).status_code == 422
+    assert join_raw({"anon_id": "camp-x", "campus_only": True}).status_code == 422
+    ta = join_raw({"anon_id": "camp-a", "campus": "diu", "campus_only": True}).json()["ticket"]
+    tb = join_raw({"anon_id": "camp-b", "campus": "du", "campus_only": True}).json()["ticket"]
+    tc = join_raw({"anon_id": "camp-c", "campus": "diu"}).json()["ticket"]
+    with client.websocket_connect(f"/ws/stranger?ticket={ta}") as a:
+        assert recv_until(a, "waiting")
+        with client.websocket_connect(f"/ws/stranger?ticket={tb}") as b:
+            assert recv_until(b, "waiting")  # different campus: no match
+            with client.websocket_connect(f"/ws/stranger?ticket={tc}") as c:
+                m = recv_until(a, "matched"); recv_until(c, "matched")
+                assert m["partner_campus"] == "diu" and m["partner_badge"]
+                a.send_json({"type": "reaction", "emoji": "💀"})  # meme pack
+                assert recv_until(c, "reaction")["emoji"] == "💀"
+                a.send_json({"type": "chat", "text": "valo adda"})
+                recv_until(c, "chat"); c.send_json({"type": "chat", "text": "ho"})
+                recv_until(a, "chat")
+    r = join_raw({"anon_id": "camp-a"}).json()
+    assert r["streak_days"] >= 1 and r["badge"]
+    page = client.get("/").text
+    for marker in ("campusSel", "nightBanner", "skeleton", "streakLine", "💀"):
+        assert marker in page, marker

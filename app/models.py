@@ -127,6 +127,16 @@ class StrangerTrust(Base):
     __tablename__ = "stranger_trust"
     anon_hash = Column(String(128), primary_key=True)
     chats_completed = Column(Integer, default=0)
+    streak_days = Column(Integer, default=0)      # consecutive good-chat days
+    last_good_day = Column(String(10), default="")  # YYYY-MM-DD (Dhaka)
+
+class SiteSetting(Base):
+    """Admin-controlled settings (announcement/maintenance/districts)."""
+    __tablename__ = "site_settings"
+    key = Column(String(80), primary_key=True)
+    value = Column(Text, default="null")  # JSON
+    updated_at = Column(DateTime(timezone=True), default=now)
+
 
 class AuditLog(Base):
     __tablename__ = "audit_logs"
