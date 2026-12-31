@@ -25,7 +25,7 @@ from .mailer import (mail_configured, mail_provider, send_otp_email,
 log = logging.getLogger(__name__)
 from .ratelimit import rate_limit, rate_limit_key, client_ip_from
 
-VERSION = "3.4.0"
+VERSION = "3.4.1"
 MAX_GUESTS = 3  # one invite link, up to 3 consented guests at once
 
 def otp_enabled() -> bool:
@@ -128,6 +128,8 @@ async def security_headers(request, call_next):
 app.mount("/static", StaticFiles(directory=Path(__file__).parent / "static"), name="static")
 from .stranger import router as _stranger_router, stranger_stats, DISTRICTS as _DISTRICTS, MOODS as _MOODS
 from .site_settings import get_settings, save_settings
+from fastapi.middleware.gzip import GZipMiddleware
+app.add_middleware(GZipMiddleware, minimum_size=500)  # fast loading
 app.include_router(_stranger_router)  # v3.2.0 unified stranger chat = home (/), /stranger alias
 
 # live websocket peers: session_id -> {peer_key: (websocket, loop)}
@@ -374,6 +376,34 @@ def service_worker():
 
 def turn_configured() -> bool:
     return bool(os.environ.get("TURN_URL") or os.environ.get("TURN_URLS"))
+
+
+# ---------- SEO: robots + sitemap (v3.4.1) ----------
+@app.get("/robots.txt")
+def robots_txt(request: Request):
+    base = _base_url(request)
+    body = ("User-agent: *\nAllow: /$\nAllow: /stranger\n"
+            "Disallow: /admin\nDisallow: /owner\nDisallow: /join/\n"
+            "Disallow: /reset-password\nDisallow: /api/\nDisallow: /health\n"
+            f"\nSitemap: {base}/sitemap.xml\n")
+    return Response(body, media_type="text/plain",
+                    headers={"Cache-Control": "public, max-age=86400"})
+
+@app.get("/sitemap.xml")
+def sitemap_xml(request: Request):
+    base = _base_url(request)
+    urls = [("/", "1.0", "daily"), ("/stranger", "0.8", "daily")]
+    items = "".join(
+        f"<url><loc>{base}{u}</loc><changefreq>{c}</changefreq><priority>{pr}</priority>"
+        f'<xhtml:link rel="alternate" hreflang="bn" href="{base}{u}"/>'
+        f'<xhtml:link rel="alternate" hreflang="en" href="{base}{u}"/>'
+        f'<xhtml:link rel="alternate" hreflang="x-default" href="{base}{u}"/></url>'
+        for u, pr, c in urls)
+    body = ('<?xml version="1.0" encoding="UTF-8"?>'
+            '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" '
+            'xmlns:xhtml="http://www.w3.org/1999/xhtml">' + items + "</urlset>")
+    return Response(body, media_type="application/xml",
+                    headers={"Cache-Control": "public, max-age=86400"})
 
 @app.get("/health")
 def health():

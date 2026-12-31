@@ -9,6 +9,7 @@
   "tests/test_app.py::test_permission_toggle_and_guest_stop_instant",
   "tests/test_app.py::test_register_login_wrong_password",
   "tests/test_app.py::test_revoke_history_audit_qr_ice",
+  "tests/test_app.py::test_seo",
   "tests/test_app.py::test_session_requires_auth_and_valid_perms",
   "tests/test_app.py::test_stale_login_and_reoffer_fixes",
   "tests/test_app.py::test_v112_id_conflicts_and_autoplay_and_expiry",

@@ -1,6 +1,6 @@
-# অচেনা (Ochena) v3.4.0
+# অচেনা (Ochena) v3.4.1
 
-> v3.4.0: product-এর নাম **অচেনা (Ochena)** — আগের CamLink Pro নাম সব user-visible জায়গা থেকে বদলানো হয়েছে। URL/repo আগেরটাই (`camlink-pro.onrender.com`)।
+> v3.4.1: product-এর নাম **অচেনা (Ochena)** — আগের CamLink Pro নাম সব user-visible জায়গা থেকে বদলানো হয়েছে। URL/repo আগেরটাই (`camlink-pro.onrender.com`)।
 
 Consent-first invite-link sharing: owner একটা link/QR পাঠায়, guest (Android Chrome / iPhone Safari)
 নিজে দেখে Allow করলেই শুধু camera, microphone, location, screen, বেছে দেওয়া file/contact share হয়।
@@ -313,3 +313,5 @@ setup. Gmail App Passwords pasted with spaces are auto-cleaned.
 4. Render Environment: `BREVO_API_KEY` = that key,
    `MAIL_FROM` = your verified sender Gmail → Save (redeploys).
    (If both keys are set, Resend is tried first — set only one.)
+
+> v3.4.1: SEO — Bangla+English meta/OG/Twitter, canonical, hreflang bn/en, JSON-LD WebApplication, robots.txt, sitemap.xml, gzip. Google indexing takes days-weeks; submit sitemap in Google Search Console.

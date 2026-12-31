@@ -169,7 +169,7 @@ def test_v11_pages_have_new_features():
     guest = client.get("/join/abc").text
     for marker in ["switchCamera", "toggleTorch", "recording", "setLang", "chat"]:
         assert marker in guest, marker
-    assert client.get("/health").json() == {"ok": True, "version": "3.4.0"}
+    assert client.get("/health").json() == {"ok": True, "version": "3.4.1"}
 
 def test_default_expiry_is_10_minutes():
     from datetime import datetime
@@ -570,7 +570,7 @@ def test_v141_admin_mail_diagnostic_no_secrets(monkeypatch):
     assert r.status_code == 200, r.text
     d = r.json()
     assert d["mail_provider"] == "resend" and d["mail_configured"] is True
-    assert d["version"] == "3.4.0" and d["otp_enabled"] is False
+    assert d["version"] == "3.4.1" and d["otp_enabled"] is False
     assert "re_do-not-leak" not in r.text
 
 
@@ -793,7 +793,7 @@ def test_v200_stats_config_health_og_pwa():
     assert d["permission_counts"].get("camera", 0) >= 1
     assert client.get("/api/stats").status_code == 401
     health = client.get("/health").json()
-    assert health == {"ok": True, "version": "3.4.0"}
+    assert health == {"ok": True, "version": "3.4.1"}
     cfg = client.get("/api/config").json()
     assert cfg["max_guests"] == 3 and "db" not in cfg
     # OG invite preview carries owner + title, no token leak beyond the URL itself
@@ -1106,7 +1106,7 @@ def test_v320_home_is_chat_owner_secondary():
     assert owner.status_code == 200 and "Owner Login" in owner.text
     assert "▶️ Start" not in owner.text  # no separate stranger card
     assert client.get("/stranger").status_code == 200  # alias still works
-    assert client.get("/health").json()["version"] == "3.4.0"
+    assert client.get("/health").json()["version"] == "3.4.1"
 
 def test_v320_reaction_icebreaker_game_and_video_decline():
     seed_trust("uni-a"); seed_trust("uni-b")
@@ -1406,3 +1406,12 @@ def test_v330_campus_streak_meme_validation():
     page = client.get("/").text
     for marker in ("campusSel", "nightBanner", "skeleton", "streakLine", "💀"):
         assert marker in page, marker
+
+def test_seo():
+    r=client.get("/robots.txt"); assert r.status_code==200 and "Sitemap:" in r.text and "Disallow: /admin" in r.text
+    r=client.get("/sitemap.xml"); assert r.status_code==200 and "<urlset" in r.text and "hreflang" in r.text
+    h=client.get("/").text
+    for k in ["stranger chat Bangladesh","anonymous chat BD","canonical","og:title","twitter:card","application/ld+json","WebApplication","hreflang"]:
+        assert k.lower() in h.lower(), k
+    assert h.count("<h1")==1
+    assert "noindex" in client.get("/admin").text
