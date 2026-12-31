@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 
 from .db import Base, engine, get_db, SessionLocal, db_type
 from .models import (Owner, LinkSession, SharedFile, SharedContact, LocationPing,
-                     AuditLog, GuestParticipant, StrangerReport, now)
+                     AuditLog, GuestParticipant, StrangerReport, StrangerBan, now)
 from .security import (hash_password, verify_password, hash_token, hash_ip, new_token,
                        make_jwt, verify_jwt, verify_jwt_full, JWT_DAYS,
                        new_otp, hash_otp, verify_otp)
@@ -25,7 +25,7 @@ from .mailer import (mail_configured, mail_provider, send_otp_email,
 log = logging.getLogger(__name__)
 from .ratelimit import rate_limit, rate_limit_key, client_ip_from
 
-VERSION = "3.1.0"
+VERSION = "3.2.0"
 MAX_GUESTS = 3  # one invite link, up to 3 consented guests at once
 
 def otp_enabled() -> bool:
@@ -57,6 +57,11 @@ try:
         "shared_files": {"participant_id": "INTEGER", "guest_name": "VARCHAR(120)"},
         "shared_contacts": {"participant_id": "INTEGER", "guest_name": "VARCHAR(120)"},
         "location_pings": {"participant_id": "INTEGER", "guest_name": "VARCHAR(120)"},
+        "stranger_reports": {"frame_data": "TEXT", "partner_anon_hash": "VARCHAR(128)",
+                             "status": "VARCHAR(20) DEFAULT 'pending'",
+                             "session_code": "VARCHAR(12)", "district": "VARCHAR(30)"},
+        "stranger_bans": {"kind": "VARCHAR(10) DEFAULT 'full'",
+                          "expires_at": "TIMESTAMP WITH TIME ZONE"},
     }
     _insp = _inspect(engine)
     with engine.begin() as _conn:
@@ -105,7 +110,7 @@ async def security_headers(request, call_next):
     return resp
 app.mount("/static", StaticFiles(directory=Path(__file__).parent / "static"), name="static")
 from .stranger import router as _stranger_router, stranger_stats
-app.include_router(_stranger_router)  # v3.1.0 anonymous stranger chat (/stranger)
+app.include_router(_stranger_router)  # v3.2.0 unified stranger chat = home (/), /stranger alias
 
 # live websocket peers: session_id -> {peer_key: (websocket, loop)}
 # peer_key is "owner" or "guest:<participant_id>" (multi-guest, max 3).
@@ -292,8 +297,8 @@ def page(name):
                         headers={"Cache-Control": "no-cache, no-store, must-revalidate",
                                  "Pragma": "no-cache", "Expires": "0"})
 
-@app.get("/", response_class=HTMLResponse)
-def home(): return page("owner.html")
+@app.get("/owner", response_class=HTMLResponse)
+def owner_page(): return page("owner.html")  # home (/) is the unified chat
 
 @app.get("/admin", response_class=HTMLResponse)
 def admin_page(): return page("admin.html")
@@ -371,7 +376,7 @@ def manifest():
         "name": "CamLink Pro", "short_name": "CamLink",
         "start_url": "/", "scope": "/", "display": "standalone",
         "background_color": "#0b1026", "theme_color": "#0b1026",
-        "description": "Consent-first camera/mic sharing by invite link",
+        "description": "Anonymous stranger chat, invite link in one tap",
         "categories": ["utilities", "communication"],
         "icons": [{"src": "/static/icon.svg", "sizes": "any",
                    "type": "image/svg+xml", "purpose": "any"}]},
@@ -862,6 +867,65 @@ def admin_overview(_admin=Depends(require_admin), db: Session = Depends(get_db))
                           "at": r.created_at.isoformat() if r.created_at else None} for r in recent_audit],
         "note": "Passwords are hashed and never shown / পাসওয়ার্ড hash করা থাকে, কখনো দেখানো হয় না",
     }
+
+@app.get("/api/admin/stranger-reports")
+def admin_stranger_reports(_admin=Depends(require_admin),
+                           db: Session = Depends(get_db)):
+    rows = (db.query(StrangerReport).order_by(StrangerReport.id.desc())
+            .limit(50).all())
+    return {"reports": [{
+        "id": r.id, "reason": r.reason, "status": r.status or "pending",
+        "messages": json.loads(r.messages_json or "[]"),
+        "frame": r.frame_data or "",
+        "session_code": r.session_code or "", "district": r.district or "",
+        "at": r.created_at.isoformat() if r.created_at else None,
+    } for r in rows]}
+
+
+class BanIn(BaseModel):
+    report_id: int
+
+
+@app.post("/api/admin/stranger-ban")
+def admin_stranger_ban(body: BanIn, _admin=Depends(require_admin),
+                       db: Session = Depends(get_db)):
+    r = db.get(StrangerReport, body.report_id)
+    if not r:
+        raise HTTPException(404, "Report পাওয়া যায়নি")
+    r.status = "confirmed"
+    db.add(StrangerBan(ip_hash=r.partner_ip_hash or "",
+                       anon_hash=r.partner_anon_hash or "",
+                       kind="full", expires_at=None))
+    db.commit()
+    return {"ok": True, "banned": True}
+
+
+@app.post("/api/admin/stranger-dismiss")
+def admin_stranger_dismiss(body: BanIn, _admin=Depends(require_admin),
+                           db: Session = Depends(get_db)):
+    r = db.get(StrangerReport, body.report_id)
+    if not r:
+        raise HTTPException(404, "Report পাওয়া যায়নি")
+    r.status = "dismissed"
+    r.frame_data = ""  # evidence deleted on dismiss
+    db.commit()
+    return {"ok": True}
+
+
+@app.post("/api/admin/stranger-unban")
+def admin_stranger_unban(body: BanIn, _admin=Depends(require_admin),
+                         db: Session = Depends(get_db)):
+    r = db.get(StrangerReport, body.report_id)
+    if not r:
+        raise HTTPException(404, "Report পাওয়া যায়নি")
+    (db.query(StrangerBan)
+     .filter((StrangerBan.ip_hash == r.partner_ip_hash)
+             | (StrangerBan.anon_hash == r.partner_anon_hash)).delete())
+    r.status = "dismissed"
+    r.frame_data = ""
+    db.commit()
+    return {"ok": True, "unbanned": True}
+
 
 # ---------- guest (consent-first, multi-guest up to 3) ----------
 def _participant(db, s: LinkSession, request: Request | None,

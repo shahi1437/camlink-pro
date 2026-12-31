@@ -47,7 +47,7 @@ async function loadAdmin(useKey){
   if(useKey&&key) headers["X-Admin-Key"]=key;
   
   else if(key) headers["X-Admin-Key"]=key;
-  else { hint.innerHTML='আগে home page-এ <b>নিজের email</b> দিয়ে login/register করো, তারপর এখানে ফিরে আসো।<br><br><a href="/" style="display:block;text-align:center;background:linear-gradient(135deg,#7c3aed,#2563eb);color:#fff;padding:14px;border-radius:12px;font-weight:700;text-decoration:none">🏠 Home page-এ যাও, login করো</a>'; return; }
+  else { hint.innerHTML='আগে home page-এ <b>নিজের email</b> দিয়ে login/register করো, তারপর এখানে ফিরে আসো।<br><br><a href="/owner" style="display:block;text-align:center;background:linear-gradient(135deg,#7c3aed,#2563eb);color:#fff;padding:14px;border-radius:12px;font-weight:700;text-decoration:none">🏠 Home page-এ যাও, login করো</a>'; return; }
   msg.textContent="⏳ Loading… server ঘুম থেকে উঠতে ১ মিনিট পর্যন্ত লাগতে পারে, page বন্ধ কইরো না।";
   try{
     const ctrl=new AbortController();const timer=setTimeout(()=>ctrl.abort(),75000);
@@ -69,7 +69,7 @@ async function loadAdmin(useKey){
     if(!r.ok){ // 5xx etc: keep saved login, offer retry (only 401 above clears it)
       msg.innerHTML="❌ Server error "+r.status+". Login save আছে।<br><button onclick=\"loadAdmin(false)\">🔄 আবার চেষ্টা করো</button>";return}
     if(headers["X-Admin-Key"]) sessionStorage.setItem("camlink_admin_key",key);
-    hint.textContent="✅ ঢুকছো! নিচে দেখো কারা site চালাইতেছে।";
+    hint.textContent="✅ ঢুকছো! নিচে দেখো কারা site চালাইতেছে।";loadReports(headers);
     msg.textContent="";
     const otpOn=(d.otp_enabled??d.otp);
     const badges=
@@ -107,5 +107,24 @@ async function loadAdmin(useKey){
     <div class="card"><h2>🧾 Audit summary</h2><table><tr><th>Event</th><th>Count</th></tr>${audit}</table></div>`;
   }catch(e){ msg.textContent="❌ "+e.message; }
 }
+async function loadReports(headers){
+  try{const r=await fetch("/api/admin/stranger-reports",{headers,cache:"no-store"});
+  if(!r.ok)return;const d=await r.json();
+  const rows=d.reports.map(x=>`<div class="hist"><b>#${x.id}</b> ${esc(x.reason)} · ${esc(x.status)}
+   · ${fmt(x.at)} · code ${esc(x.session_code)} · জেলা ${esc(x.district)||"—"}<br>
+   ${x.frame?`<img src="${x.frame}" style="max-width:260px;border-radius:12px"><br>`:""}
+   <small>${x.messages.map(m=>esc(m.text)).join(" | ")}</small><br>
+   <button class="red" onclick="reportAction('stranger-ban',${x.id})">🚫 Ban</button>
+   <button class="ghost" onclick="reportAction('stranger-unban',${x.id})">✅ Unban</button>
+   <button class="ghost" onclick="reportAction('stranger-dismiss',${x.id})">Dismiss</button></div>`).join("");
+  document.getElementById("out").insertAdjacentHTML("afterbegin",
+   `<div class="card"><h2>🆘 Report queue (${d.reports.length})</h2>${rows||"কোনো report নাই"}</div>`);
+  }catch(e){}}
+async function reportAction(kind,id){
+  const key=document.getElementById("adminKey").value.trim();
+  const headers={"Content-Type":"application/json"};
+  if(key)headers["X-Admin-Key"]=key;
+  await fetch("/api/admin/"+kind,{method:"POST",headers,body:JSON.stringify({report_id:id})});
+  loadAdmin(false);}
 loadAdmin(false);
 </script></body></html>

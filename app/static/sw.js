@@ -1,7 +1,7 @@
-/* CamLink Pro v2.0.0 service worker.
+/* CamLink Pro v3.2.0 service worker.
    Caches only the app shell. Pages are network-first.
    /api/ and /ws/ are NEVER cached. */
-const CACHE = "camlink-v2.0.0";
+const CACHE = "camlink-v3.2.0";
 const SHELL = ["/", "/static/app.css", "/static/icon.svg", "/manifest.webmanifest"];
 
 self.addEventListener("install", (event) => {

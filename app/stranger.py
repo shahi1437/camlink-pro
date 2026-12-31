@@ -1,4 +1,4 @@
-"""Stranger mode (v3.1.0) — Two Strangers BD-like anonymous random chat.
+"""Unified stranger chat (v3.2.0) — Two Strangers BD-like anonymous random chat.
 
 Anonymous text chat, no account. Safety rules:
 - 18+ confirmation required before a queue ticket is issued.
@@ -6,14 +6,16 @@ Anonymous text chat, no account. Safety rules:
   and never delivered to the stranger.
 - Report (with a short message snapshot for moderation) + block
   (blocked pair is never matched again while the server runs).
-- Video is OFF by default and starts only when BOTH sides tap
-  "Allow camera". Visible LIVE banner on both sides, either side can
-  stop instantly, and there is NO recording in stranger mode.
+- Video is OFF by default and starts only when one side taps the camera
+  icon AND the partner accepts (✓). Decline / no browser access leaves
+  the text chat untouched. Small LIVE indicator, either side stops
+  instantly, and there is NO recording in stranger chat.
 - The existing owner/guest invite system is untouched; this module only
   shares the TURN/STUN env config, handed out solely at the moment both
   strangers have consented to video.
 """
-import asyncio, json, os, re, secrets, threading, time
+import asyncio, json, os, random, re, secrets, threading, time
+from datetime import timedelta
 from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -23,16 +25,204 @@ from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 
 from .db import SessionLocal
-from .models import StrangerReport, now
+from .models import StrangerReport, StrangerBan, StrangerTrust, now
 from .ratelimit import rate_limit, client_ip_from
 from .security import hash_ip, hash_token, new_token
 
 router = APIRouter(tags=["stranger"])
 
-INTERESTS = {"cricket", "music", "study", "tech", "movie", "travel",
-             "food", "gaming", "books", "football", "art", "business"}
+MOODS = {"adda", "mon_kharap", "study_break", "gan", "hashi", "rat_jaga"}
+INTERESTS = MOODS  # legacy alias
 REPORT_REASONS = {"abuse", "spam", "sexual", "scam", "underage", "other"}
+_HARASS_RE = re.compile(
+    r"(মাদারচোদ|বানচোদ|খানকি|মাগি|চুদ|কুত্তার বাচ্চা|হারামজাদা|"
+    r"motherfucker|fuck you|fucking bitch|bitch|whore|slut|"
+    r"kill yourself|kys|rape|nude (pic|photo)|send nudes)", re.I)
+
+
+def contains_harassment(text: str) -> bool:
+    return bool(_HARASS_RE.search(text or ""))
 MAX_TEXT = 1000
+REACTIONS = {"❤️", "😂", "👍", "🔥", "😮", "👏"}
+GAME_CHOICES = {"rock", "paper", "scissors"}
+SONG_GENRES = {"lofi", "band", "folk", "rabindra", "pop"}
+TRUTH_CARDS = [
+    "শেষ কবে কেঁদেছিলেন, কেন?",
+    "কোন অভ্যাসটা লুকিয়ে করেন?",
+    "কার কথা সবচেয়ে বেশি মনে পড়ে?",
+    "নিজের কোন ভুলটা এখনো হাসায়?",
+    "টাকা পেলে প্রথমে কী কিনবেন?",
+    "কোন গান শুনলে মন খারাপ হয়?",
+    "সবচেয়ে বড় ভয় কোনটা?",
+    "কার সাথে একদিন জায়গা বদলাতে চান?",
+]
+DARE_CARDS = [
+    "নিজের প্রিয় গানের দুই লাইন লিখুন 🎵",
+    "উল্টো করে নিজের নাম লিখুন",
+    "শুধু emoji দিয়ে আজকের দিন বোঝান",
+    "একটা মজার ছড়া বানান, দুই লাইন",
+    "বাংলায় একটা tongue-twister লিখুন",
+    "নিজেকে এক লাইনে বিজ্ঞাপন করুন 😄",
+    "প্রিয় খাবারটাকে কবিতা বানিয়ে ফেলুন",
+    "শেষ হাসির ঘটনাটা তিন শব্দে বলুন",
+]
+DISTRICTS = {
+    "dhaka": "বিভাগ: ঢাকা · বুড়িগঙ্গা, রিকশা আর বিরিয়ানি",
+    "faridpur": "বিভাগ: ঢাকা",
+    "gazipur": "বিভাগ: ঢাকা · ভাওয়ালের গড়",
+    "gopalganj": "বিভাগ: ঢাকা",
+    "kishoreganj": "বিভাগ: ঢাকা",
+    "madaripur": "বিভাগ: ঢাকা",
+    "manikganj": "বিভাগ: ঢাকা",
+    "munshiganj": "বিভাগ: ঢাকা",
+    "narayanganj": "বিভাগ: ঢাকা · শীতলক্ষ্যা",
+    "narsingdi": "বিভাগ: ঢাকা",
+    "rajbari": "বিভাগ: ঢাকা",
+    "shariatpur": "বিভাগ: ঢাকা",
+    "tangail": "বিভাগ: ঢাকা",
+    "bandarban": "বিভাগ: চট্টগ্রাম",
+    "brahmanbaria": "বিভাগ: চট্টগ্রাম · তিতাস নদী, সুরসম্রাটের জেলা",
+    "chandpur": "বিভাগ: চট্টগ্রাম",
+    "chattogram": "বিভাগ: চট্টগ্রাম · পাহাড় আর বন্দর",
+    "cumilla": "বিভাগ: চট্টগ্রাম · রসমালাই",
+    "coxsbazar": "বিভাগ: চট্টগ্রাম · সবচেয়ে লম্বা সমুদ্রসৈকত",
+    "feni": "বিভাগ: চট্টগ্রাম",
+    "khagrachhari": "বিভাগ: চট্টগ্রাম",
+    "lakshmipur": "বিভাগ: চট্টগ্রাম",
+    "noakhali": "বিভাগ: চট্টগ্রাম",
+    "rangamati": "বিভাগ: চট্টগ্রাম",
+    "bagerhat": "বিভাগ: খুলনা",
+    "chuadanga": "বিভাগ: খুলনা",
+    "jashore": "বিভাগ: খুলনা",
+    "jhenaidah": "বিভাগ: খুলনা",
+    "khulna": "বিভাগ: খুলনা · সুন্দরবনের দরজা",
+    "kushtia": "বিভাগ: খুলনা",
+    "magura": "বিভাগ: খুলনা",
+    "meherpur": "বিভাগ: খুলনা",
+    "narail": "বিভাগ: খুলনা",
+    "satkhira": "বিভাগ: খুলনা",
+    "bogura": "বিভাগ: রাজশাহী",
+    "joypurhat": "বিভাগ: রাজশাহী",
+    "naogaon": "বিভাগ: রাজশাহী",
+    "natore": "বিভাগ: রাজশাহী",
+    "chapainawabganj": "বিভাগ: রাজশাহী",
+    "pabna": "বিভাগ: রাজশাহী",
+    "rajshahi": "বিভাগ: রাজশাহী · আম আর রেশম",
+    "sirajganj": "বিভাগ: রাজশাহী",
+    "barguna": "বিভাগ: বরিশাল",
+    "barishal": "বিভাগ: বরিশাল · নদী আর লঞ্চ",
+    "bhola": "বিভাগ: বরিশাল",
+    "jhalokati": "বিভাগ: বরিশাল",
+    "patuakhali": "বিভাগ: বরিশাল",
+    "pirojpur": "বিভাগ: বরিশাল",
+    "habiganj": "বিভাগ: সিলেট",
+    "moulvibazar": "বিভাগ: সিলেট",
+    "sunamganj": "বিভাগ: সিলেট",
+    "sylhet": "বিভাগ: সিলেট · চা-বাগান আর হাওর",
+    "dinajpur": "বিভাগ: রংপুর",
+    "gaibandha": "বিভাগ: রংপুর",
+    "kurigram": "বিভাগ: রংপুর",
+    "lalmonirhat": "বিভাগ: রংপুর",
+    "nilphamari": "বিভাগ: রংপুর",
+    "panchagarh": "বিভাগ: রংপুর",
+    "rangpur": "বিভাগ: রংপুর · উত্তরের ঠান্ডা হাওয়া",
+    "thakurgaon": "বিভাগ: রংপুর",
+    "jamalpur": "বিভাগ: ময়মনসিংহ",
+    "mymensingh": "বিভাগ: ময়মনসিংহ · ব্রহ্মপুত্রের পাড়",
+    "netrokona": "বিভাগ: ময়মনসিংহ",
+    "sherpur": "বিভাগ: ময়মনসিংহ",
+}
+ADDA_SECONDS = 60
+
+DISTRICT_BOX = {  # slug: (lat_min, lat_max, lon_min, lon_max) coarse
+    "dhaka": (23.57, 24.05, 90.17, 90.65),
+    "faridpur": (23.29, 23.93, 89.52, 90.16),
+    "gazipur": (23.68, 24.32, 90.10, 90.74),
+    "gopalganj": (22.69, 23.33, 89.51, 90.15),
+    "kishoreganj": (24.11, 24.75, 90.46, 91.10),
+    "madaripur": (22.84, 23.48, 89.87, 90.51),
+    "manikganj": (23.54, 24.18, 89.68, 90.32),
+    "munshiganj": (23.22, 23.86, 90.21, 90.85),
+    "narayanganj": (23.38, 23.86, 90.26, 90.74),
+    "narsingdi": (23.60, 24.24, 90.40, 91.04),
+    "rajbari": (23.44, 24.08, 89.32, 89.96),
+    "shariatpur": (22.92, 23.56, 90.11, 90.75),
+    "tangail": (23.93, 24.57, 89.60, 90.24),
+    "bandarban": (21.88, 22.52, 91.90, 92.54),
+    "brahmanbaria": (23.72, 24.20, 90.87, 91.35),
+    "chandpur": (22.91, 23.55, 90.34, 90.98),
+    "chattogram": (22.04, 22.68, 91.46, 92.10),
+    "cumilla": (23.14, 23.78, 90.86, 91.50),
+    "coxsbazar": (21.13, 21.77, 91.69, 92.33),
+    "feni": (22.70, 23.34, 91.08, 91.72),
+    "khagrachhari": (22.80, 23.44, 91.66, 92.30),
+    "lakshmipur": (22.62, 23.26, 90.52, 91.16),
+    "noakhali": (22.55, 23.19, 90.78, 91.42),
+    "rangamati": (22.31, 22.95, 91.88, 92.52),
+    "bagerhat": (22.33, 22.97, 89.47, 90.11),
+    "chuadanga": (23.32, 23.96, 88.52, 89.16),
+    "jashore": (22.85, 23.49, 88.89, 89.53),
+    "jhenaidah": (23.22, 23.86, 88.85, 89.49),
+    "khulna": (22.53, 23.17, 89.22, 89.86),
+    "kushtia": (23.59, 24.23, 88.80, 89.44),
+    "magura": (23.17, 23.81, 89.10, 89.74),
+    "meherpur": (23.44, 24.08, 88.31, 88.95),
+    "narail": (22.85, 23.49, 89.19, 89.83),
+    "satkhira": (22.40, 23.04, 88.75, 89.39),
+    "bogura": (24.53, 25.17, 89.05, 89.69),
+    "joypurhat": (24.78, 25.42, 88.71, 89.35),
+    "naogaon": (24.47, 25.11, 88.62, 89.26),
+    "natore": (24.10, 24.74, 88.67, 89.31),
+    "chapainawabganj": (24.28, 24.92, 87.96, 88.60),
+    "pabna": (23.69, 24.33, 88.92, 89.56),
+    "rajshahi": (24.05, 24.69, 88.28, 88.92),
+    "sirajganj": (24.13, 24.77, 89.39, 90.03),
+    "barguna": (21.84, 22.48, 89.81, 90.45),
+    "barishal": (22.38, 23.02, 90.03, 90.67),
+    "bhola": (22.37, 23.01, 90.33, 90.97),
+    "jhalokati": (22.32, 22.96, 89.88, 90.52),
+    "patuakhali": (22.04, 22.68, 90.01, 90.65),
+    "pirojpur": (22.26, 22.90, 89.65, 90.29),
+    "habiganj": (24.05, 24.69, 91.10, 91.74),
+    "moulvibazar": (24.16, 24.80, 91.46, 92.10),
+    "sunamganj": (24.75, 25.39, 91.08, 91.72),
+    "sylhet": (24.58, 25.22, 91.55, 92.19),
+    "dinajpur": (25.31, 25.95, 88.32, 88.96),
+    "gaibandha": (25.01, 25.65, 89.22, 89.86),
+    "kurigram": (25.49, 26.13, 89.32, 89.96),
+    "lalmonirhat": (25.60, 26.24, 89.13, 89.77),
+    "nilphamari": (25.61, 26.25, 88.54, 89.18),
+    "panchagarh": (26.02, 26.66, 88.23, 88.87),
+    "rangpur": (25.42, 26.06, 88.92, 89.56),
+    "thakurgaon": (25.71, 26.35, 88.15, 88.79),
+    "jamalpur": (24.62, 25.26, 89.62, 90.26),
+    "mymensingh": (24.43, 25.07, 90.09, 90.73),
+    "netrokona": (24.56, 25.20, 90.41, 91.05),
+    "sherpur": (24.70, 25.34, 89.70, 90.34),
+}
+
+
+def allowed_districts() -> set:
+    """Admin may restrict district mode via ALLOWED_DISTRICTS env
+    (comma-separated slugs). Empty = all 64 allowed."""
+    raw = os.environ.get("ALLOWED_DISTRICTS", "").strip().lower()
+    if not raw:
+        return set(DISTRICTS)
+    return {x.strip() for x in raw.split(",") if x.strip() in DISTRICTS}
+ICEBREAKERS = [
+    "আজকের দিনটা কেমন গেল?",
+    "চা নাকি কফি?",
+    "শেষ কোন সিনেমাটা ভালো লেগেছে?",
+    "বৃষ্টি নাকি রোদ?",
+    "কোন গানটা এখন মাথায় ঘুরছে?",
+    "ঢাকা নাকি গ্রাম — কোনটা টানে বেশি?",
+    "বিরিয়ানি নাকি ভাত-মাছ?",
+    "ছোটবেলার প্রিয় খেলা কোনটা ছিল?",
+    "একটা সুপারপাওয়ার পেলে কোনটা নেবেন?",
+    "শেষ কবে হেসে পেট ব্যথা হয়েছে?",
+    "পাহাড় নাকি সমুদ্র?",
+    "রাত জাগা নাকি ভোরে ওঠা?",
+]
 
 # ---------------- contact-info filter ----------------
 _BN_DIGITS = str.maketrans("০১২৩৪৫৬৭৮৯", "0123456789")
@@ -93,12 +283,47 @@ class StrangerUser:
     loop: object
     country: str = ""
     scope: str = "world"          # "bd" = Bangladesh partner only
-    interests: set = field(default_factory=set)
+    mood: str = ""
+    interests: set = field(default_factory=set)  # legacy, mirrors mood
+    reveal_msgs: int = 0
+    reveal_started: float = 0.0
+    song_genre: str = ""
+    adda_deadline: float = 0.0
+    adda_pair: str = ""
+    extend_vote: bool = False
+    reconnect_vote: bool = False
+    reconnect_hash: str = ""
+    chem_msgs: int = 0
+    chem_reactions: int = 0
+    chem_fast_replies: int = 0
+    last_msg_at: float = 0.0
+    story_lines: list = field(default_factory=list)
+    district: str = ""          # self-declared home district (matching)
+    district_strict: bool = False
+    district_verified: bool = False  # ignored: server decides
+    lat: float | None = None        # strict queue only; checked then discarded
+    lon: float | None = None
+    accuracy: float | None = None
+    speed: float | None = None
+    lat2: float | None = None       # second reading ~3s later
+    lon2: float | None = None
+    accuracy2: float | None = None
+    timezone: str = Field(default="", max_length=40)  # server-checked GPS inside district
+    ip_mismatch: bool = False        # IP country != BD flag (sanity)
+    district_score: int = 0
+    video_banned: bool = False
+    chats_completed: int = 0
+    session_code: str = ""
+    strict_verified_at: float = 0.0
+    guess_district: str = ""    # district-guess game only
+    silent_vote: bool = False
+    silent_until: float = 0.0
     ip_hash: str = ""
     anon_hash: str = ""           # hashed client anon id (block persistence)
     partner_id: str = ""
     state: str = "waiting"        # waiting | chatting | ended
     video_consent: bool = False
+    game_choice: str = ""
     joined_at: float = field(default_factory=time.time)
 
 
@@ -107,6 +332,8 @@ _waiting: list[str] = []                       # conn_ids, longest first
 _blocked: set[frozenset] = set()               # frozenset({anon_hash, anon_hash})
 _pair_messages: dict[frozenset, deque] = {}    # last messages, for reports
 _tickets: dict[str, tuple] = {}                # hashed ticket -> join info
+_reconnect: dict[str, float] = {}              # hashed 4-digit code -> expiry
+_strikes: dict[str, tuple] = {}                # anon_hash -> (count, ban_until)
 _lock = threading.Lock()
 
 
@@ -143,6 +370,13 @@ def _compatible(a: StrangerUser, b: StrangerUser) -> bool:
         return False
     if frozenset((a.anon_hash, b.anon_hash)) in _blocked:
         return False
+    if a.mood and b.mood and a.mood != b.mood:
+        return False
+    if a.district_strict or b.district_strict:
+        if not a.district or a.district != b.district:
+            return False
+    if a.reconnect_hash or b.reconnect_hash:
+        return bool(a.reconnect_hash) and a.reconnect_hash == b.reconnect_hash
     return True
 
 
@@ -152,12 +386,16 @@ def _find_partner(me: StrangerUser):
                   if c in _users and _compatible(me, _users[c])]
     if not candidates:
         return None
-    shared = [c for c in candidates if me.interests & c.interests]
-    return (shared or candidates)[0]
+    def rank(c):
+        return ((2 if me.district and c.district == me.district else 0)
+                + (1 if me.mood and c.mood == me.mood else 0))
+    return max(candidates, key=rank) if any(rank(c) for c in candidates) \
+        else candidates[0]
 
 
 async def _try_match(me: StrangerUser):
     partner = None
+    pair_id = secrets.token_hex(6)
     with _lock:
         if me.state != "waiting":
             return
@@ -168,20 +406,62 @@ async def _try_match(me: StrangerUser):
                     _waiting.remove(u.conn_id)
                 u.state = "chatting"
                 u.video_consent = False
+                u.game_choice = ""
+                u.song_genre = ""
+                u.extend_vote = False
+                u.reconnect_vote = False
+                u.chem_msgs = u.chem_reactions = u.chem_fast_replies = 0
+                u.last_msg_at = 0.0
+                u.story_lines = []
+                u.guess_district = ""
+                u.silent_vote = False
+                u.silent_until = 0.0
+                u.adda_deadline = time.time() + ADDA_SECONDS
+                u.adda_pair = pair_id
+                u.session_code = pair_id[:6].upper()
             me.partner_id, partner.partner_id = partner.conn_id, me.conn_id
             _pair_messages[frozenset((me.conn_id, partner.conn_id))] = deque(maxlen=20)
     if partner:
+        ice = random.choice(ICEBREAKERS)
         for u, other in ((me, partner), (partner, me)):
             await _send(u, {"type": "matched", "partner_country": other.country,
-                            "shared_interests": sorted(me.interests & partner.interests),
+                            "mood": me.mood if me.mood and me.mood == partner.mood else (me.mood or partner.mood),
+                            "icebreaker": ice,
+                            "adda_seconds": ADDA_SECONDS,
+                            "session_code": pair_id[:6].upper(),
+                            "camera_unlocked": u.chats_completed >= 3
+                            and not u.video_banned,
+                            "partner_district": other.district,
+                            "partner_district_verified": other.district_verified,
                             "online": online_count()})
+        if me.reconnect_hash:
+            with _lock:
+                _reconnect.pop(me.reconnect_hash, None)  # one-time code
+        asyncio.create_task(_adda_watch(me, partner, pair_id))
     else:
         await _send(me, {"type": "waiting", "online": online_count(),
                          "queue": len(_waiting)})
 
 
+def _count_completed(me, partner):
+    if partner and me.chem_msgs + partner.chem_msgs >= 2:
+        db = SessionLocal()
+        try:
+            for u in (me, partner):
+                row = db.get(StrangerTrust, u.anon_hash)
+                if not row:
+                    row = StrangerTrust(anon_hash=u.anon_hash, chats_completed=0)
+                    db.add(row)
+                row.chats_completed = int(row.chats_completed or 0) + 1
+                u.chats_completed = row.chats_completed
+            db.commit()
+        finally:
+            db.close()
+
+
 async def _end_pair(me: StrangerUser, notify_partner=True, reason="left"):
     """Detach me from my partner. Returns the partner (now 'ended')."""
+    _count_completed(me, _users.get(me.partner_id) if me.partner_id else None)
     partner = None
     with _lock:
         partner = _users.get(me.partner_id) if me.partner_id else None
@@ -189,15 +469,85 @@ async def _end_pair(me: StrangerUser, notify_partner=True, reason="left"):
             partner.partner_id = ""
             partner.state = "ended"
             partner.video_consent = False
+            partner.game_choice = ""
+            partner.adda_pair = ""
+            _reset_reveal(partner)
         me.partner_id = ""
         me.video_consent = False
+        me.game_choice = ""
+        me.adda_pair = ""
+        _reset_reveal(me)
     if partner and notify_partner:
         await _send(partner, {"type": "partner_left", "reason": reason,
                               "online": online_count()})
     return partner
 
 
+def reveal_level(me: StrangerUser) -> float:
+    """Blur Reveal progress 0..1: chatting clears the blur, time helps.
+    Only counts while BOTH cameras are on (consent flags set)."""
+    if not me.reveal_started:
+        return 0.0
+    elapsed = max(0.0, time.time() - me.reveal_started)
+    cap = 1.0 if me.chats_completed >= 10 else 0.6  # blur until trust
+    return round(min(cap, me.reveal_msgs / 20 * 0.7 + elapsed / 120 * 0.3), 3)
+
+
+async def _push_reveal(me: StrangerUser, partner: StrangerUser):
+    level = min(reveal_level(me), reveal_level(partner))  # same both sides
+    await _send(me, {"type": "reveal", "level": level})
+    await _send(partner, {"type": "reveal", "level": level})
+
+
+def _reset_reveal(*users: StrangerUser):
+    for u in users:
+        u.reveal_msgs = 0
+        u.reveal_started = 0.0
+
+
+def chemistry(me: StrangerUser, partner: StrangerUser) -> int:
+    """Fun meter only: balanced chatting + quick replies + reactions."""
+    total = me.chem_msgs + partner.chem_msgs
+    if not total:
+        return 0
+    balance = 1 - abs(me.chem_msgs - partner.chem_msgs) / total
+    score = (min(total, 20) / 20 * 45 + balance * 25
+             + min(me.chem_fast_replies + partner.chem_fast_replies, 10) / 10 * 20
+             + min(me.chem_reactions + partner.chem_reactions, 10) / 10 * 10)
+    return int(round(min(100, score)))
+
+
+async def _push_chemistry(me, partner):
+    score = chemistry(me, partner)
+    await _send(me, {"type": "chemistry", "score": score})
+    await _send(partner, {"type": "chemistry", "score": score})
+
+
+async def _adda_watch(a: StrangerUser, b: StrangerUser, pair_id: str):
+    """60-second adda: ends unless BOTH tap 'aro thako' to extend."""
+    while True:
+        await asyncio.sleep(1)
+        if a.adda_pair != pair_id or b.adda_pair != pair_id:
+            return
+        if a.state != "chatting" or b.state != "chatting":
+            return
+        if time.time() < a.adda_deadline:
+            continue
+        for u in (a, b):
+            u.partner_id = ""
+            u.state = "ended"
+            u.video_consent = False
+            u.adda_pair = ""
+            _reset_reveal(u)
+        await _send(a, {"type": "partner_left", "reason": "timer",
+                        "online": online_count()})
+        await _send(b, {"type": "partner_left", "reason": "timer",
+                        "online": online_count()})
+        return
+
+
 # ---------------- HTTP: page, join ticket, stats ----------------
+@router.get("/", response_class=HTMLResponse)
 @router.get("/stranger", response_class=HTMLResponse)
 def stranger_page():
     return HTMLResponse(
@@ -209,20 +559,127 @@ def stranger_page():
 class StrangerJoinIn(BaseModel):
     age_confirmed: bool = False
     scope: str = Field(default="world", max_length=10)   # "bd" | "world"
-    interests: list[str] = Field(default=[], max_length=6)
+    mood: str = Field(default="", max_length=20)
+    interests: list[str] = Field(default=[], max_length=6)  # legacy
     anon_id: str = Field(default="", max_length=64)
+    reconnect_code: str = Field(default="", max_length=4)
+    district: str = Field(default="", max_length=30)
+    district_strict: bool = False
+    district_verified: bool = False  # ignored: server decides
+    lat: float | None = None        # strict queue only; checked then discarded
+    lon: float | None = None
+    accuracy: float | None = None
+    speed: float | None = None
+    lat2: float | None = None       # second reading ~3s later
+    lon2: float | None = None
+    accuracy2: float | None = None
+    timezone: str = Field(default="", max_length=40)
 
 
 @router.post("/api/stranger/join")
 def stranger_join(body: StrangerJoinIn, request: Request):
-    rate_limit(request, "stranger-join", 60)
+    rate_limit(request, "stranger-join", 240)
     if not body.age_confirmed:
         raise HTTPException(403, "আগে নিশ্চিত করুন আপনার বয়স ১৮+ / Please confirm you are 18 or older")
     scope = "bd" if body.scope == "bd" else "world"
-    interests = sorted({i.strip().lower() for i in body.interests
-                        if i.strip().lower() in INTERESTS})[:6]
+    mood = body.mood.strip().lower()
+    if mood not in MOODS:
+        legacy = [i.strip().lower() for i in body.interests
+                  if i.strip().lower() in MOODS]
+        mood = legacy[0] if legacy else ""
+    interests = [mood] if mood else []
     country = country_from(request)
     anon = (body.anon_id or "").strip() or new_token()
+    _db = SessionLocal()
+    try:
+        _ip_h = hash_ip(client_ip_from(request))
+        _anon_h = hash_token("anon:" + anon)
+        _now = now()
+        bans = (_db.query(StrangerBan)
+                .filter((StrangerBan.ip_hash == _ip_h)
+                        | (StrangerBan.anon_hash == _anon_h)).all())
+        def _active(b):
+            if b.expires_at is None:
+                return True
+            exp = b.expires_at
+            if exp.tzinfo is None:  # SQLite returns naive UTC
+                from datetime import timezone as _tz
+                exp = exp.replace(tzinfo=_tz.utc)
+            return exp > _now
+        active = [b for b in bans if _active(b)]
+        banned = any((b.kind or "full") == "full" for b in active)
+        video_banned = any((b.kind or "full") == "video" for b in active)
+        trust = _db.get(StrangerTrust, _anon_h)
+        chats_completed = int(trust.chats_completed or 0) if trust else 0
+    finally:
+        _db.close()
+    if banned:
+        raise HTTPException(403, "আপনার account বন্ধ করা হয়েছে")
+    with _lock:
+        _cnt, _until = _strikes.get(_anon_h, (0, 0))
+    if _until > time.time():
+        raise HTTPException(403, "সাময়িকভাবে বন্ধ — পরে চেষ্টা করুন")
+    district = body.district.strip().lower()
+    if district and district not in allowed_districts():
+        raise HTTPException(403, "এই জেলায় এখনো চালু হয়নি")
+    verified = False
+    district_score = 0
+    if body.district_strict:
+        # Layered checks (~90% block, honest 10% gap: fake GPS on web
+        # cannot be fully stopped). Coordinates checked then DISCARDED.
+        if not district:
+            raise HTTPException(422, "আগে নিজের জেলা বেছে নিন")
+        if body.lat is None or body.lon is None or \
+                body.lat2 is None or body.lon2 is None:
+            raise HTTPException(403, "শুধু আমার জেলা-র জন্য GPS লাগবে")
+        for la, lo in ((body.lat, body.lon), (body.lat2, body.lon2)):
+            if not (20.5 <= la <= 26.7 and 88.0 <= lo <= 92.7):
+                raise HTTPException(403, "GPS বাংলাদেশের বাইরে দেখাচ্ছে")
+        la0, la1, lo0, lo1 = DISTRICT_BOX[district]
+        if not (la0 <= body.lat <= la1 and lo0 <= body.lon <= lo1):
+            raise HTTPException(403, "GPS আপনার জেলার ভিতরে নয়")
+        district_score += 40  # inside district
+        acc = body.accuracy if body.accuracy is not None else 9999
+        acc2 = body.accuracy2 if body.accuracy2 is not None else 9999
+        if acc < 500 and acc2 < 500:
+            district_score += 15
+            if acc < 100:
+                district_score += 5
+        # two readings ~3s apart: movement must be physically consistent
+        import math
+        dlat = math.radians(body.lat2 - body.lat)
+        dlon = math.radians(body.lon2 - body.lon)
+        hav = (math.sin(dlat / 2) ** 2 + math.cos(math.radians(body.lat))
+               * math.cos(math.radians(body.lat2)) * math.sin(dlon / 2) ** 2)
+        moved_m = 6371000 * 2 * math.asin(min(1, math.sqrt(hav)))
+        if moved_m <= max(acc + acc2, 300) and moved_m / 3 <= 55:
+            district_score += 20
+        if body.speed is not None and not (0 <= body.speed <= 55):
+            district_score -= 20
+        if body.timezone == "Asia/Dhaka":
+            district_score += 10
+        if country == "BD":
+            district_score += 10
+        elif not country:
+            district_score += 5  # no header on plain Render: neutral
+        # VPN/datacenter hints if a proxy exposes them (best effort)
+        hdr = " ".join(str(request.headers.get(h, "")).lower()
+                       for h in ("via", "x-vpn", "x-datacenter", "x-proxy"))
+        if any(k in hdr for k in ("vpn", "datacenter", "hosting", "proxy")):
+            district_score -= 25
+        if district_score < 70:
+            raise HTTPException(403, "যাচাই score কম — strict queue-তে ঢোকা যাবে না")
+        verified = True
+    code = (body.reconnect_code or "").strip()
+    reconnect_hash = ""
+    if code:
+        if not re.fullmatch(r"\d{4}", code):
+            raise HTTPException(422, "Code ৪ সংখ্যার হবে")
+        reconnect_hash = hash_token("reconnect:" + code)
+        with _lock:
+            exp = _reconnect.get(reconnect_hash, 0)
+        if exp < time.time():
+            raise HTTPException(404, "Code-টা আর নেই / মেয়াদ শেষ")
     ticket = new_token()
     with _lock:  # bound ticket memory
         for k in [k for k, v in _tickets.items() if v[-1] < time.time()]:
@@ -230,9 +687,24 @@ def stranger_join(body: StrangerJoinIn, request: Request):
         _tickets[hash_token(ticket)] = (scope, interests, country,
                                         hash_ip(client_ip_from(request)),
                                         hash_token("anon:" + anon),
+                                        reconnect_hash,
+                                        (district, bool(body.district_strict),
+                                         verified,
+                                         bool(country and country != "BD"),
+                                         district_score, video_banned,
+                                         chats_completed),
                                         time.time() + 120)
-    return {"ticket": ticket, "scope": scope, "interests": interests,
+    return {"ticket": ticket, "scope": scope, "mood": mood, "district": district,
+            "district_score": district_score,
+            "camera_unlocked": chats_completed >= 3 and not video_banned,
+            "chats_completed": chats_completed,
+            "interests": interests,
             "country": country, "online": online_count()}
+
+
+@router.get("/api/stranger/districts")
+def stranger_districts():
+    return {"districts": sorted(allowed_districts())}
 
 
 @router.get("/api/stranger/stats")
@@ -248,12 +720,19 @@ async def ws_stranger(websocket: WebSocket, ticket: str = ""):
     if not rec or rec[-1] < time.time():
         await websocket.close(code=4401)
         return
-    scope, interests, country, ip_hash, anon_hash, _exp = rec
+    scope, interests, country, ip_hash, anon_hash, reconnect_hash, dist, _exp = rec
     await websocket.accept()
     me = StrangerUser(conn_id=secrets.token_hex(8), ws=websocket,
                       loop=asyncio.get_running_loop(), country=country,
-                      scope=scope, interests=set(interests),
-                      ip_hash=ip_hash, anon_hash=anon_hash)
+                      scope=scope, mood=interests[0] if interests else "",
+                      interests=set(interests),
+                      ip_hash=ip_hash, anon_hash=anon_hash,
+                      reconnect_hash=reconnect_hash,
+                      district=dist[0], district_strict=dist[1],
+                      district_verified=dist[2], ip_mismatch=dist[3],
+                      district_score=dist[4], video_banned=dist[5],
+                      chats_completed=dist[6],
+                      strict_verified_at=time.time() if dist[1] else 0.0)
     with _lock:
         _users[me.conn_id] = me
         _waiting.append(me.conn_id)
@@ -270,7 +749,7 @@ async def ws_stranger(websocket: WebSocket, ticket: str = ""):
             if len(msg_times) > 60:            # flood guard: 60 msgs / 10s
                 await websocket.close(code=4429)
                 return
-            if len(raw) > 100_000:             # no media payloads in stranger mode
+            if len(raw) > 900_000:             # voice-note cap
                 await websocket.close(code=4409)
                 return
             try:
@@ -283,10 +762,46 @@ async def ws_stranger(websocket: WebSocket, ticket: str = ""):
             partner = _users.get(me.partner_id) if me.partner_id else None
 
             if mtype == "ping":
-                await _send(me, {"type": "pong", "online": online_count()})
+                pong = {"type": "pong", "online": online_count()}
+                if partner and me.video_consent and partner.video_consent:
+                    pong["reveal"] = reveal_level(me)
+                if me.district_strict:
+                    age = ts - me.strict_verified_at
+                    if age > 12 * 60:
+                        await _send(me, {"type": "district_revoked"})
+                        await websocket.close(code=4403)
+                        return
+                    if age > 10 * 60:
+                        pong["reverify"] = True
+                await _send(me, pong)
+            elif mtype == "chat" and partner and me.state == "chatting" and \
+                    time.time() < me.silent_until:
+                await _send(me, {"type": "silent_blocked"})
             elif mtype == "chat" and partner and me.state == "chatting":
                 text = str(msg.get("text", "")).strip()[:MAX_TEXT]
                 if not text:
+                    continue
+                if contains_harassment(text):
+                    with _lock:
+                        cnt, _u = _strikes.get(me.anon_hash, (0, 0))
+                        cnt += 1
+                        _strikes[me.anon_hash] = (
+                            cnt, time.time() + 3600 if cnt >= 3 else 0)
+                    await _send(me, {"type": "strike", "count": cnt,
+                                     "message": f"⚠️ Strike {cnt}/3"})
+                    if cnt >= 3:
+                        _db2 = SessionLocal()
+                        try:
+                            _db2.add(StrangerBan(
+                                ip_hash="", anon_hash=me.anon_hash,
+                                kind="full",
+                                expires_at=now() + timedelta(hours=24)))
+                            _db2.commit()
+                        finally:
+                            _db2.close()
+                        await _end_pair(me, reason="strike")
+                        with _lock:
+                            me.state = "ended"
                     continue
                 if contains_contact_info(text):
                     await _send(me, {"type": "filtered",
@@ -299,6 +814,15 @@ async def ws_stranger(websocket: WebSocket, ticket: str = ""):
                         {"from": "me", "text": text, "at": now().isoformat()})
                 await _send(partner, {"type": "chat", "text": text,
                                       "at": now().isoformat()})
+                me.chem_msgs += 1
+                if partner.last_msg_at and ts - partner.last_msg_at < 30:
+                    me.chem_fast_replies += 1
+                me.last_msg_at = ts
+                await _push_chemistry(me, partner)
+                if me.video_consent and partner.video_consent and me.reveal_started:
+                    me.reveal_msgs += 1
+                    partner.reveal_msgs = me.reveal_msgs
+                    await _push_reveal(me, partner)
             elif mtype == "typing" and partner and me.state == "chatting":
                 await _send(partner, {"type": "typing", "on": bool(msg.get("on"))})
             elif mtype == "next":
@@ -317,20 +841,55 @@ async def ws_stranger(websocket: WebSocket, ticket: str = ""):
                 reason = str(msg.get("reason", "other")).lower()
                 if reason not in REPORT_REASONS:
                     reason = "other"
+                # One frame ONLY because the victim tapped Report.
+                frame = str(msg.get("frame", ""))
+                if not (frame.startswith("data:image/jpeg;base64,")
+                        and len(frame) <= 400_000):
+                    frame = ""
                 key = frozenset((me.conn_id, partner.conn_id))
                 with _lock:
                     snapshot = list(_pair_messages.get(key, []))[-10:]
+                    if len(_blocked) > 50000:
+                        _blocked.clear()
+                    _blocked.add(frozenset((me.anon_hash, partner.anon_hash)))
                 db = SessionLocal()
                 try:
-                    db.add(StrangerReport(reason=reason,
-                                          reporter_ip_hash=me.ip_hash,
-                                          partner_ip_hash=partner.ip_hash,
-                                          messages_json=json.dumps(snapshot, ensure_ascii=False)))
+                    db.add(StrangerReport(
+                        reason=reason, reporter_ip_hash=me.ip_hash,
+                        partner_ip_hash=partner.ip_hash,
+                        partner_anon_hash=partner.anon_hash,
+                        frame_data=frame, status="pending",
+                        session_code=me.session_code, district=partner.district,
+                        messages_json=json.dumps(snapshot, ensure_ascii=False)))
+                    db.commit()
+                    # Escalation: 1 report=24h video ban, 2=7d, 3=permanent
+                    total = (db.query(StrangerReport)
+                             .filter((StrangerReport.partner_anon_hash
+                                      == partner.anon_hash)
+                                     | (StrangerReport.partner_ip_hash
+                                        == partner.ip_hash)).count())
+                    if total >= 3:
+                        db.add(StrangerBan(ip_hash=partner.ip_hash,
+                                           anon_hash=partner.anon_hash,
+                                           kind="full", expires_at=None))
+                    elif total == 2:
+                        db.add(StrangerBan(
+                            ip_hash="", anon_hash=partner.anon_hash,
+                            kind="video",
+                            expires_at=now() + timedelta(days=7)))
+                    else:
+                        db.add(StrangerBan(
+                            ip_hash="", anon_hash=partner.anon_hash,
+                            kind="video",
+                            expires_at=now() + timedelta(hours=24)))
                     db.commit()
                 finally:
                     db.close()
                 await _send(me, {"type": "reported",
-                                 "message": "Report পাঠানো হয়েছে, ধন্যবাদ / Report sent, thank you"})
+                                 "message": "🆘 Admin-কে পাঠানো হয়েছে"})
+                await _end_pair(me, reason="reported")
+                with _lock:
+                    me.state = "ended"
             elif mtype == "block" and partner:
                 with _lock:
                     if len(_blocked) > 50000:
@@ -344,25 +903,220 @@ async def ws_stranger(websocket: WebSocket, ticket: str = ""):
                 await _send(me, {"type": "blocked_ok",
                                  "message": "Block করা হয়েছে — এই মানুষটার সাথে আর match হবে না"})
                 await _try_match(me)
+            elif mtype == "district_reverify" and me.district_strict:
+                try:
+                    la, lo = float(msg.get("lat")), float(msg.get("lon"))
+                    acc = float(msg.get("accuracy") or 9999)
+                except (TypeError, ValueError):
+                    la = lo = 0.0
+                    acc = 9999
+                la0, la1, lo0, lo1 = DISTRICT_BOX.get(
+                    me.district, (0, 0, 0, 0))
+                if la0 <= la <= la1 and lo0 <= lo <= lo1 and acc < 500:
+                    me.strict_verified_at = ts  # coords discarded
+                    await _send(me, {"type": "district_reverified"})
+                else:
+                    await _send(me, {"type": "district_revoked"})
+                    await websocket.close(code=4403)
+                    return
+            elif mtype == "tod" and partner and me.state == "chatting":
+                kind = "dare" if msg.get("kind") == "dare" else "truth"
+                card = random.choice(DARE_CARDS if kind == "dare" else TRUTH_CARDS)
+                await _send(me, {"type": "tod_card", "kind": kind, "text": card})
+                await _send(partner, {"type": "tod_card", "kind": kind, "text": card})
+            elif mtype == "story_line" and partner and me.state == "chatting":
+                if time.time() < me.silent_until:
+                    await _send(me, {"type": "silent_blocked"})
+                    continue
+                line = str(msg.get("text", "")).strip()[:140]
+                if not line or len(me.story_lines) >= 20:
+                    continue
+                if contains_contact_info(line):
+                    await _send(me, {"type": "filtered",
+                                     "message": "নম্বর/link যাবে না"})
+                    continue
+                # one line each: same side cannot write twice in a row
+                if me.story_lines and me.story_lines[-1]["by"] == me.conn_id:
+                    await _send(me, {"type": "story_wait"})
+                    continue
+                me.story_lines.append({"by": me.conn_id, "text": line})
+                partner.story_lines = me.story_lines
+                view = [{"me": x["by"] == me.conn_id, "text": x["text"]}
+                        for x in me.story_lines]
+                view_p = [{"me": x["by"] == partner.conn_id, "text": x["text"]}
+                          for x in me.story_lines]
+                await _send(me, {"type": "story_update", "lines": view})
+                await _send(partner, {"type": "story_update", "lines": view_p})
+            elif mtype == "district_set" and partner and me.state == "chatting":
+                d = str(msg.get("district", "")).lower()
+                if d not in DISTRICTS:
+                    continue
+                me.guess_district = d
+                await _send(me, {"type": "district_set_ok"})
+                await _send(partner, {"type": "district_clue",
+                                      "clue": DISTRICTS[d]})
+            elif mtype == "district_guess" and partner and me.state == "chatting":
+                d = str(msg.get("district", "")).lower()
+                if d not in DISTRICTS:
+                    continue
+                if not partner.guess_district:
+                    await _send(me, {"type": "district_no_clue"})
+                    continue
+                correct = d == partner.guess_district
+                await _send(me, {"type": "district_result", "correct": correct})
+                await _send(partner, {"type": "district_guessed",
+                                      "correct": correct})
+            elif mtype == "silent_request" and partner and me.state == "chatting":
+                me.silent_vote = True
+                if partner.silent_vote:
+                    until = time.time() + 120
+                    me.silent_until = partner.silent_until = until
+                    me.silent_vote = partner.silent_vote = False
+                    await _send(me, {"type": "silent_on", "seconds": 120})
+                    await _send(partner, {"type": "silent_on", "seconds": 120})
+                else:
+                    await _send(me, {"type": "silent_waiting"})
+                    await _send(partner, {"type": "silent_ask"})
+            elif mtype == "voice_note" and partner and me.state == "chatting" and \
+                    time.time() < me.silent_until:
+                await _send(me, {"type": "silent_blocked"})
+            elif mtype == "voice_note" and partner and me.state == "chatting":
+                data = str(msg.get("data", ""))
+                if (len(data) <= 800_000 and data.startswith(
+                        ("data:audio/webm", "data:audio/mp4", "data:audio/ogg",
+                         "data:audio/mpeg", "data:audio/wav", "data:audio/x-m4a"))):
+                    dur = max(0, min(30, float(msg.get("duration") or 0)))
+                    await _send(partner, {"type": "voice_note", "data": data,
+                                          "duration": dur})
+            elif mtype == "adda_extend" and partner and me.state == "chatting":
+                me.extend_vote = True
+                if partner.extend_vote:
+                    deadline = max(time.time(), me.adda_deadline) + ADDA_SECONDS
+                    me.adda_deadline = partner.adda_deadline = deadline
+                    me.extend_vote = partner.extend_vote = False
+                    left = int(deadline - time.time())
+                    await _send(me, {"type": "adda_extended", "seconds_left": left})
+                    await _send(partner, {"type": "adda_extended", "seconds_left": left})
+                else:
+                    await _send(me, {"type": "adda_extend_waiting"})
+                    await _send(partner, {"type": "adda_extend_ask"})
+            elif mtype == "song_genre" and partner and me.state == "chatting":
+                genre = str(msg.get("genre", "")).lower()
+                if genre not in SONG_GENRES:
+                    continue
+                me.song_genre = genre
+                if partner.song_genre == genre:
+                    await _send(me, {"type": "song_match", "genre": genre})
+                    await _send(partner, {"type": "song_match", "genre": genre})
+                else:
+                    await _send(me, {"type": "song_waiting", "genre": genre})
+                    if partner.song_genre:
+                        await _send(partner, {"type": "song_other", "genre": genre})
+            elif mtype == "doodle" and partner and me.state == "chatting":
+                pts = msg.get("points")
+                if isinstance(pts, list) and 0 < len(pts) <= 200:
+                    clean = []
+                    for pt in pts:
+                        if (isinstance(pt, (list, tuple)) and len(pt) == 2
+                                and all(isinstance(v, (int, float)) and 0 <= v <= 1
+                                        for v in pt)):
+                            clean.append([round(float(pt[0]), 4),
+                                          round(float(pt[1]), 4)])
+                    if clean:
+                        await _send(partner, {"type": "doodle", "points": clean,
+                                              "new_stroke": bool(msg.get("new_stroke"))})
+            elif mtype == "doodle_clear" and partner and me.state == "chatting":
+                await _send(partner, {"type": "doodle_clear"})
+            elif mtype == "gift" and partner and me.state == "chatting":
+                if msg.get("gift") == "cha":
+                    await _send(partner, {"type": "gift", "gift": "cha"})
+            elif mtype == "reconnect_request" and partner and me.state == "chatting":
+                me.reconnect_vote = True
+                if partner.reconnect_vote:
+                    with _lock:
+                        for k in [k for k, v in _reconnect.items()
+                                  if v < time.time()]:
+                            _reconnect.pop(k, None)
+                        code = ""
+                        for _ in range(50):
+                            cand = f"{secrets.randbelow(10000):04d}"
+                            if hash_token("reconnect:" + cand) not in _reconnect:
+                                code = cand
+                                break
+                        if code:
+                            _reconnect[hash_token("reconnect:" + code)] = \
+                                time.time() + 24 * 3600
+                    me.reconnect_vote = partner.reconnect_vote = False
+                    if code:
+                        await _send(me, {"type": "reconnect_code", "code": code})
+                        await _send(partner, {"type": "reconnect_code", "code": code})
+                else:
+                    await _send(me, {"type": "reconnect_waiting"})
+                    await _send(partner, {"type": "reconnect_ask"})
+            elif mtype == "reaction" and partner and me.state == "chatting":
+                emoji = str(msg.get("emoji", ""))
+                if emoji in REACTIONS:
+                    me.chem_reactions += 1
+                    await _send(partner, {"type": "reaction", "emoji": emoji})
+                    await _push_chemistry(me, partner)
+            elif mtype == "icebreaker" and partner and me.state == "chatting":
+                q = random.choice(ICEBREAKERS)
+                await _send(me, {"type": "icebreaker", "question": q})
+                await _send(partner, {"type": "icebreaker", "question": q})
+            elif mtype == "game_choice" and partner and me.state == "chatting":
+                choice = str(msg.get("choice", "")).lower()
+                if choice not in GAME_CHOICES:
+                    continue
+                me.game_choice = choice
+                if partner.game_choice:
+                    beats = {"rock": "scissors", "paper": "rock", "scissors": "paper"}
+                    for u, other in ((me, partner), (partner, me)):
+                        result = ("draw" if u.game_choice == other.game_choice
+                                  else "win" if beats[u.game_choice] == other.game_choice
+                                  else "lose")
+                        await _send(u, {"type": "game_result", "me": u.game_choice,
+                                        "partner": other.game_choice, "result": result})
+                    me.game_choice = partner.game_choice = ""
+                else:
+                    await _send(me, {"type": "game_waiting"})
+            elif mtype == "video_decline" and partner and me.state == "chatting":
+                # Declined: requester consent resets, text chat continues.
+                partner.video_consent = False
+                await _send(partner, {"type": "video_declined"})
             elif mtype == "video_request" and partner and me.state == "chatting":
                 # Asking is not consent: camera stays off until BOTH allow.
                 await _send(partner, {"type": "video_request"})
                 await _send(me, {"type": "video_requested"})
             elif mtype == "video_allow" and partner and me.state == "chatting":
+                if me.video_banned or partner.video_banned:
+                    await _send(me, {"type": "video_banned"})
+                    continue
+                if me.chats_completed < 3 or partner.chats_completed < 3:
+                    await _send(me, {"type": "camera_locked",
+                                     "chats_completed": me.chats_completed})
+                    continue
                 me.video_consent = True
                 if partner.video_consent:
-                    # Both tapped Allow: video may start. The side that
-                    # allowed first creates the WebRTC offer.
+                    # Both accepted: video starts heavily blurred (Blur
+                    # Reveal). First accepter creates the WebRTC offer.
+                    _reset_reveal(me, partner)
+                    me.reveal_started = partner.reveal_started = time.time()
                     await _send(me, {"type": "video_start", "initiator": False,
                                      "iceServers": _ice_servers()})
                     await _send(partner, {"type": "video_start", "initiator": True,
                                           "iceServers": _ice_servers()})
+                    await _push_reveal(me, partner)
                 else:
-                    await _send(me, {"type": "video_waiting",
-                                     "message": "আপনি Allow করেছেন — অপরজন Allow করলেই video চালু হবে"})
+                    await _send(me, {"type": "video_waiting"})
                     await _send(partner, {"type": "video_request"})
+            elif mtype == "video_reblur" and partner and \
+                    me.video_consent and partner.video_consent:
+                _reset_reveal(me, partner)
+                me.reveal_started = partner.reveal_started = time.time()
+                await _push_reveal(me, partner)
             elif mtype == "video_stop" and partner:
                 me.video_consent = partner.video_consent = False
+                _reset_reveal(me, partner)
                 await _send(partner, {"type": "video_stopped", "by": "partner"})
                 await _send(me, {"type": "video_stopped", "by": "me"})
             elif mtype in ("offer", "answer", "ice") and partner and \

@@ -43,7 +43,8 @@ def make_session(headers, perms=None):
 
 def test_health_and_pages():
     assert client.get("/health").json()["ok"] is True
-    assert "CamLink Pro" in client.get("/").text
+    assert "Start chatting" in client.get("/").text
+    assert "CamLink Pro" in client.get("/owner").text
     assert "অনুমতি" in client.get("/join/abc").text
 
 def test_password_and_jwt_and_token_hash():
@@ -155,14 +156,14 @@ def test_websocket_rejects_bad_token():
         pass
 
 def test_v11_pages_have_new_features():
-    owner = client.get("/").text
+    owner = client.get("/owner").text
     for marker in ["MediaRecorder", "openstreetmap.org/export/embed.html", "Notification",
                    "setLang", 'value="10" selected', "chat", "guest_joined"]:
         assert marker in owner, marker
     guest = client.get("/join/abc").text
     for marker in ["switchCamera", "toggleTorch", "recording", "setLang", "chat"]:
         assert marker in guest, marker
-    assert client.get("/health").json() == {"ok": True, "version": "3.1.0"}
+    assert client.get("/health").json() == {"ok": True, "version": "3.2.0"}
 
 def test_default_expiry_is_10_minutes():
     from datetime import datetime
@@ -206,14 +207,14 @@ def test_websocket_chat_and_recording_indicator_and_guest_joined():
             assert m["type"] == "chat" and m["text"] == "after"
 
 def test_stale_login_and_reoffer_fixes():
-    owner = client.get("/").text
+    owner = client.get("/owner").text
     assert "camlink_jwt" in owner and "Session expired" in owner
     assert "pendingIce" in owner
     guest = client.get("/join/whatever").text
     assert "peer_joined" in guest and "pendingIce" in guest
 
 def test_v112_id_conflicts_and_autoplay_and_expiry():
-    owner = client.get("/").text
+    owner = client.get("/owner").text
     # window.history/status/name must not shadow elements
     for bad in ['id="history"', 'id="status"', 'id="name"']:
         assert bad not in owner
@@ -318,7 +319,7 @@ def test_v122_login_admin_loading_fixes():
     for path in ["/", "/admin", "/join/abc"]:
         r = client.get(path)
         assert "no-store" in r.headers.get("cache-control", ""), path
-    owner = client.get("/").text
+    owner = client.get("/owner").text
     assert "#permsBoxBox" not in owner and "#permsBox input:checked" in owner
     assert "logout()" in owner and "camlink_email" in owner and "/admin" in owner
     assert "AbortController" in owner and "regBtn.disabled" in owner
@@ -356,7 +357,7 @@ def test_v130_persistent_login():
     assert m.json()["icons"][0]["src"] == "/static/icon.svg"
     assert client.get("/static/icon.svg").status_code == 200
     # owner page: autocomplete, prefill, auto-restore, clear only on 401
-    owner = client.get("/").text
+    owner = client.get("/owner").text
     for marker in ['rel="manifest"', "apple-mobile-web-app-capable",
                    'autocomplete="username"', 'autocomplete="current-password"',
                    "new-password", 'autocomplete="name"', "camlink_name",
@@ -404,7 +405,7 @@ def test_v140_fake_email_blocked():
     finally:
         emailcheck._mx_ok = orig
     # client-side quick check present
-    owner = client.get("/").text
+    owner = client.get("/owner").text
     assert "fakeEmail" in owner and "আসল email দাও" in owner and "mailinator" in owner
 
 def test_v140_otp_verification_flow():
@@ -446,7 +447,7 @@ def _otp_flow_body():
     assert client.post("/api/auth/verify-otp", json={"email": email, "otp": otp}).status_code == 400
     assert client.post("/api/auth/resend-otp", json={"email": email}).status_code == 200
     # UI: OTP step present, simple Bangla
-    owner = client.get("/").text
+    owner = client.get("/owner").text
     for marker in ["otpCard", "otpInput", "verifyOtp", "resendOtp", "one-time-code", "OTP"]:
         assert marker in owner, marker
 
@@ -583,7 +584,7 @@ def test_v141_admin_mail_diagnostic_no_secrets(monkeypatch):
     assert r.status_code == 200, r.text
     d = r.json()
     assert d["mail_provider"] == "resend" and d["mail_configured"] is True
-    assert d["version"] == "3.1.0" and d["otp_enabled"] is False
+    assert d["version"] == "3.2.0" and d["otp_enabled"] is False
     assert "re_do-not-leak" not in r.text
 
 
@@ -628,7 +629,7 @@ def test_v150_simple_default_no_otp():
         assert not db.query(Owner).filter_by(email="stuck150@gmail.com").first().email_verified
         db.close()
         # UI: OTP card hidden by default, shown only on otp_required
-        owner = client.get("/").text
+        owner = client.get("/owner").text
         assert 'id="otpCard" hidden' in owner and "d.otp_required" in owner
         assert "otpCard.hidden=true;authMsg" in owner
     finally:
@@ -685,7 +686,7 @@ def test_v200_password_reset_flow():
                            json={"token": token2, "password": "whatever123"}).status_code == 410
     # reset page + forgot UI present
     assert client.get("/reset-password").status_code == 200
-    owner = client.get("/").text
+    owner = client.get("/owner").text
     assert "forgot" in owner.lower()
 
 
@@ -806,7 +807,7 @@ def test_v200_stats_config_health_og_pwa():
     assert d["permission_counts"].get("camera", 0) >= 1
     assert client.get("/api/stats").status_code == 401
     health = client.get("/health").json()
-    assert health == {"ok": True, "version": "3.1.0"}
+    assert health == {"ok": True, "version": "3.2.0"}
     cfg = client.get("/api/config").json()
     assert cfg["max_guests"] == 3 and "db" not in cfg
     # OG invite preview carries owner + title, no token leak beyond the URL itself
@@ -834,7 +835,7 @@ def test_v200_turn_env_and_redesign_markers(monkeypatch):
     turn = [x for x in d["iceServers"] if any(u.startswith("turn") for u in x["urls"])][0]
     assert turn["username"] == "u1" and len(turn["urls"]) == 2
     assert client.get("/api/config").json()["turn_configured"] is True
-    owner = client.get("/").text
+    owner = client.get("/owner").text
     for marker in ["camlink_theme", "SpeechRecognition", "bn-BD", "guestGrid",
                    "api/stats", "beforeinstallprompt", "serviceWorker",
                    "maxGuests", "og:title"]:
@@ -960,7 +961,7 @@ def stranger_ticket(scope="world", interests=None, anon="anon-a", country=None, 
         "interests": interests or [], "anon_id": anon})
     return r
 
-def recv_until(ws, mtype, tries=8):
+def recv_until(ws, mtype, tries=25):
     for _ in range(tries):
         m = ws.receive_json()
         if m.get("type") == mtype:
@@ -970,13 +971,13 @@ def recv_until(ws, mtype, tries=8):
 def test_v310_stranger_page_age_and_stats():
     page = client.get("/stranger")
     assert page.status_code == 200 and "Start chatting" in page.text and "১৮" in page.text
-    assert "Allow camera" in page.text and "recording" in page.text.lower()
+    assert "Allow camera" not in page.text and "camera access" not in page.text.lower()
     assert stranger_ticket(age=False).status_code == 403  # 18+ gate
-    r = stranger_ticket(scope="bd", interests=["cricket", "bogus"], country="BD")
+    r = stranger_ticket(scope="bd", interests=["adda", "bogus"], country="BD")
     assert r.status_code == 200 and r.json()["country"] == "BD"
-    assert r.json()["interests"] == ["cricket"]  # unknown interests dropped
+    assert r.json()["mood"] == "adda"  # mood match
     assert client.get("/api/stranger/stats").json()["online"] >= 0
-    assert "Start chatting" in client.get("/").text  # landing entry on home
+    assert "Start chatting" in client.get("/").text  # home IS the chat
     css = client.get("/static/app.css").text
     assert "Hind Siliguri" in css and ".field label" in css  # clean design system
 
@@ -1008,7 +1009,7 @@ def test_v310_stranger_bd_scope_and_interests():
     # BD-only user must not match a non-BD partner
     ta = stranger_ticket(scope="bd", anon="bd-a", country="BD").json()["ticket"]
     tb = stranger_ticket(scope="world", anon="bd-b", country="US").json()["ticket"]
-    tc = stranger_ticket(scope="world", interests=["cricket"], anon="bd-c", country="BD").json()["ticket"]
+    tc = stranger_ticket(scope="world", interests=["adda"], anon="bd-c", country="BD").json()["ticket"]
     with client.websocket_connect(f"/ws/stranger?ticket={ta}") as a:
         recv_until(a, "waiting")
         with client.websocket_connect(f"/ws/stranger?ticket={tb}") as b:
@@ -1027,17 +1028,30 @@ def test_v310_stranger_report_block_no_rematch():
             recv_until(a, "matched"); recv_until(b, "matched")
             b.send_json({"type": "chat", "text": "kharap kotha"})
             recv_until(a, "chat")
-            a.send_json({"type": "report", "reason": "abuse"})
+            a.send_json({"type": "report", "reason": "abuse",
+                         "frame": "data:image/jpeg;base64,/9j/abc"})
             assert recv_until(a, "reported")["type"] == "reported"
-            a.send_json({"type": "block"})
-            assert recv_until(a, "blocked_ok")["type"] == "blocked_ok"
-            assert recv_until(b, "partner_left")["reason"] == "blocked"
-            # blocked pair never rematches: a waits, b next also waits
+            # SOS auto-ends + auto-blocks the pair
+            assert recv_until(b, "partner_left")["reason"] == "reported"
+            a.send_json({"type": "next"})
             assert recv_until(a, "waiting")["type"] == "waiting"
             b.send_json({"type": "next"})
             assert recv_until(b, "waiting")["type"] == "waiting"
 
+def seed_trust(anon, chats=5):
+    from app.db import SessionLocal
+    from app.models import StrangerTrust
+    db = SessionLocal()
+    try:
+        h = hash_token("anon:" + anon)
+        row = db.get(StrangerTrust, h) or StrangerTrust(anon_hash=h)
+        row.chats_completed = chats
+        db.add(row); db.commit()
+    finally:
+        db.close()
+
 def test_v310_stranger_video_both_consent_gate():
+    seed_trust("vid-a"); seed_trust("vid-b")
     ta = stranger_ticket(anon="vid-a").json()["ticket"]
     tb = stranger_ticket(anon="vid-b").json()["ticket"]
     with client.websocket_connect(f"/ws/stranger?ticket={ta}") as a:
@@ -1076,3 +1090,207 @@ def test_v310_contact_filter_unit():
     for ok in ["আসসালামু আলাইকুম", "kemon acho?", "ami 2026 sale pass korechi",
                "cricket khela dekhso?"]:
         assert not contains_contact_info(ok), ok
+
+
+# ---------- v3.2.0 unified home ----------
+def test_v320_home_is_chat_owner_secondary():
+    home = client.get("/").text
+    assert "Start chatting" in home and 'href="/owner"' in home  # small secondary link
+    assert "Allow camera" not in home and "live-banner" not in home
+    assert "videoAsk" in home and "iceCard" in home and "gameRow" in home
+    owner = client.get("/owner")
+    assert owner.status_code == 200 and "Owner Login" in owner.text
+    assert "Start chatting" not in owner.text  # no separate stranger card
+    assert client.get("/stranger").status_code == 200  # alias still works
+    assert client.get("/health").json()["version"] == "3.2.0"
+
+def test_v320_reaction_icebreaker_game_and_video_decline():
+    seed_trust("uni-a"); seed_trust("uni-b")
+    ta = stranger_ticket(anon="uni-a").json()["ticket"]
+    tb = stranger_ticket(anon="uni-b").json()["ticket"]
+    with client.websocket_connect(f"/ws/stranger?ticket={ta}") as a:
+        recv_until(a, "waiting")
+        with client.websocket_connect(f"/ws/stranger?ticket={tb}") as b:
+            ma = recv_until(a, "matched"); mb = recv_until(b, "matched")
+            assert ma["icebreaker"] and ma["icebreaker"] == mb["icebreaker"]
+            a.send_json({"type": "reaction", "emoji": "🔥"})
+            assert recv_until(b, "reaction")["emoji"] == "🔥"
+            a.send_json({"type": "reaction", "emoji": "💣"})  # not whitelisted
+            b.send_json({"type": "ping"})
+            assert recv_until(b, "pong")["type"] == "pong"
+            a.send_json({"type": "icebreaker"})
+            qa = recv_until(a, "icebreaker")["question"]
+            assert recv_until(b, "icebreaker")["question"] == qa
+            # mini game: choices hidden until both pick
+            a.send_json({"type": "game_choice", "choice": "rock"})
+            assert recv_until(a, "game_waiting")["type"] == "game_waiting"
+            b.send_json({"type": "game_choice", "choice": "scissors"})
+            ra = recv_until(a, "game_result"); rb = recv_until(b, "game_result")
+            assert ra["result"] == "win" and rb["result"] == "lose"
+            # camera tap -> partner declines -> text chat continues
+            a.send_json({"type": "video_allow"})
+            assert recv_until(a, "video_waiting")["type"] == "video_waiting"
+            assert recv_until(b, "video_request")["type"] == "video_request"
+            b.send_json({"type": "video_decline"})
+            assert recv_until(a, "video_declined")["type"] == "video_declined"
+            a.send_json({"type": "chat", "text": "text ei thakuk"})
+            assert recv_until(b, "chat")["text"] == "text ei thakuk"
+            # decline reset consent: a's offer is still dropped
+            a.send_json({"type": "offer", "sdp": "nope"})
+            b.send_json({"type": "ping"})
+            assert recv_until(b, "pong")["type"] == "pong"
+
+
+# ---------- v3.2.0 full feature set ----------
+def join_raw(body):
+    return client.post("/api/stranger/join", json={
+        "age_confirmed": True, "scope": "world", **body})
+
+def test_v320_mood_and_district_matching():
+    assert len(client.get("/api/stranger/districts").json()["districts"]) == 64
+    ta = join_raw({"anon_id": "mood-a", "mood": "mon_kharap",
+                   "district": "brahmanbaria"}).json()["ticket"]
+    tb = join_raw({"anon_id": "mood-b", "mood": "adda",
+                   "district": "brahmanbaria"}).json()["ticket"]
+    tc = join_raw({"anon_id": "mood-c", "mood": "mon_kharap",
+                   "district": "dhaka"}).json()["ticket"]
+    with client.websocket_connect(f"/ws/stranger?ticket={ta}") as a:
+        recv_until(a, "waiting")
+        with client.websocket_connect(f"/ws/stranger?ticket={tb}") as b:
+            recv_until(b, "waiting")  # different mood: no match
+            with client.websocket_connect(f"/ws/stranger?ticket={tc}") as c:
+                m = recv_until(a, "matched")
+                assert m["mood"] == "mon_kharap" and m["session_code"]
+                recv_until(c, "matched")
+
+def test_v320_strict_district_gps_score():
+    base = {"anon_id": "strict-a", "district": "brahmanbaria",
+            "district_strict": True, "timezone": "Asia/Dhaka"}
+    assert join_raw(base).status_code == 403  # no GPS = no strict queue
+    gps = {"lat": 23.96, "lon": 91.11, "accuracy": 40, "speed": 0,
+           "lat2": 23.9601, "lon2": 91.1101, "accuracy2": 45}
+    r = join_raw({**base, **gps})
+    assert r.status_code == 200 and r.json()["district_score"] >= 70
+    far = {**gps, "lat": 23.81, "lon": 90.41, "lat2": 23.81, "lon2": 90.41}
+    assert join_raw({**base, "anon_id": "strict-b", **far}).status_code == 403
+    sloppy = {**gps, "accuracy": 900, "accuracy2": 900, "timezone": "UTC"}
+    assert join_raw({**base, "anon_id": "strict-c", **sloppy}).status_code == 403
+
+def test_v320_voice_song_doodle_cha_tod_story_district_silent():
+    ta = stranger_ticket(anon="fun-a").json()["ticket"]
+    tb = stranger_ticket(anon="fun-b").json()["ticket"]
+    with client.websocket_connect(f"/ws/stranger?ticket={ta}") as a:
+        recv_until(a, "waiting")
+        with client.websocket_connect(f"/ws/stranger?ticket={tb}") as b:
+            recv_until(a, "matched"); recv_until(b, "matched")
+            a.send_json({"type": "voice_note",
+                         "data": "data:audio/webm;base64,AAAA", "duration": 3})
+            assert recv_until(b, "voice_note")["duration"] == 3
+            a.send_json({"type": "song_genre", "genre": "lofi"})
+            recv_until(a, "song_waiting")
+            b.send_json({"type": "song_genre", "genre": "lofi"})
+            assert recv_until(a, "song_match")["genre"] == "lofi"
+            recv_until(b, "song_match")
+            a.send_json({"type": "doodle", "points": [[0.1, 0.2], [0.3, 0.4]]})
+            assert recv_until(b, "doodle")["points"][1] == [0.3, 0.4]
+            a.send_json({"type": "gift", "gift": "cha"})
+            assert recv_until(b, "gift")["gift"] == "cha"
+            a.send_json({"type": "tod", "kind": "truth"})
+            assert recv_until(a, "tod_card")["text"] == recv_until(b, "tod_card")["text"]
+            a.send_json({"type": "story_line", "text": "Ek chilo raja"})
+            assert len(recv_until(b, "story_update")["lines"]) == 1
+            recv_until(a, "story_update")
+            a.send_json({"type": "story_line", "text": "abar ami"})
+            assert recv_until(a, "story_wait")["type"] == "story_wait"
+            b.send_json({"type": "story_line", "text": "tar chilo ekta nouka"})
+            assert len(recv_until(a, "story_update")["lines"]) == 2
+            recv_until(b, "story_update")
+            a.send_json({"type": "district_set", "district": "brahmanbaria"})
+            recv_until(a, "district_set_ok")
+            assert "তিতাস" in recv_until(b, "district_clue")["clue"]
+            b.send_json({"type": "district_guess", "district": "brahmanbaria"})
+            assert recv_until(b, "district_result")["correct"] is True
+            recv_until(a, "district_guessed")
+            # chemistry grows with chat
+            a.send_json({"type": "chat", "text": "valo lagche"})
+            recv_until(b, "chat")
+            assert recv_until(a, "chemistry")["score"] > 0
+            recv_until(b, "chemistry")
+            # silent mode: both agree, chat blocked, emoji ok
+            a.send_json({"type": "silent_request"})
+            recv_until(a, "silent_waiting"); recv_until(b, "silent_ask")
+            b.send_json({"type": "silent_request"})
+            recv_until(a, "silent_on"); recv_until(b, "silent_on")
+            a.send_json({"type": "chat", "text": "hello"})
+            assert recv_until(a, "silent_blocked")["type"] == "silent_blocked"
+            a.send_json({"type": "reaction", "emoji": "❤️"})
+            assert recv_until(b, "reaction")["emoji"] == "❤️"
+
+def test_v320_adda_extend_and_reconnect_code():
+    ta = stranger_ticket(anon="adda-a").json()["ticket"]
+    tb = stranger_ticket(anon="adda-b").json()["ticket"]
+    with client.websocket_connect(f"/ws/stranger?ticket={ta}") as a:
+        recv_until(a, "waiting")
+        with client.websocket_connect(f"/ws/stranger?ticket={tb}") as b:
+            ma = recv_until(a, "matched"); recv_until(b, "matched")
+            assert ma["adda_seconds"] == 60
+            a.send_json({"type": "adda_extend"})
+            recv_until(a, "adda_extend_waiting"); recv_until(b, "adda_extend_ask")
+            b.send_json({"type": "adda_extend"})
+            assert recv_until(a, "adda_extended")["seconds_left"] > 60
+            recv_until(b, "adda_extended")
+            a.send_json({"type": "reconnect_request"})
+            recv_until(a, "reconnect_waiting"); recv_until(b, "reconnect_ask")
+            b.send_json({"type": "reconnect_request"})
+            code = recv_until(a, "reconnect_code")["code"]
+            assert recv_until(b, "reconnect_code")["code"] == code
+            assert len(code) == 4 and code.isdigit()
+    # meet again with the code, nobody else can join that queue
+    t1 = join_raw({"anon_id": "adda-a", "reconnect_code": code}).json()["ticket"]
+    t2 = join_raw({"anon_id": "adda-b", "reconnect_code": code}).json()["ticket"]
+    assert join_raw({"anon_id": "adda-x",
+                     "reconnect_code": "0000"}).status_code in (200, 404)
+    with client.websocket_connect(f"/ws/stranger?ticket={t1}") as a:
+        recv_until(a, "waiting")
+        with client.websocket_connect(f"/ws/stranger?ticket={t2}") as b:
+            recv_until(a, "matched"); recv_until(b, "matched")
+
+def test_v320_harassment_strike_and_camera_lock():
+    ta = stranger_ticket(anon="new-a").json()["ticket"]
+    tb = stranger_ticket(anon="new-b").json()["ticket"]
+    with client.websocket_connect(f"/ws/stranger?ticket={ta}") as a:
+        recv_until(a, "waiting")
+        with client.websocket_connect(f"/ws/stranger?ticket={tb}") as b:
+            recv_until(a, "matched"); recv_until(b, "matched")
+            a.send_json({"type": "video_allow"})  # new user: text-only
+            assert recv_until(a, "camera_locked")["type"] == "camera_locked"
+            a.send_json({"type": "chat", "text": "fuck you"})
+            assert recv_until(a, "strike")["count"] == 1
+            b.send_json({"type": "ping"})  # message never delivered
+            assert recv_until(b, "pong")["type"] == "pong"
+
+def test_v320_sos_report_ban_escalation_admin():
+    seed_trust("sos-a"); seed_trust("sos-b")
+    ta = stranger_ticket(anon="sos-a").json()["ticket"]
+    tb = stranger_ticket(anon="sos-b").json()["ticket"]
+    with client.websocket_connect(f"/ws/stranger?ticket={ta}") as a:
+        recv_until(a, "waiting")
+        with client.websocket_connect(f"/ws/stranger?ticket={tb}") as b:
+            recv_until(a, "matched"); recv_until(b, "matched")
+            b.send_json({"type": "chat", "text": "kharap"})
+            recv_until(a, "chat")
+            a.send_json({"type": "report", "reason": "abuse",
+                         "frame": "data:image/jpeg;base64,/9j/xyz"})
+            assert recv_until(a, "reported")["type"] == "reported"
+            assert recv_until(b, "partner_left")["reason"] == "reported"
+    # 1 report = 24h video ban for the offender
+    r = join_raw({"anon_id": "sos-b"})
+    assert r.status_code == 200 and r.json()["camera_unlocked"] is False
+    os.environ["ADMIN_EMAIL"] = "shahidurrahmanshahi706@gmail.com"
+    h = owner_headers("shahidurrahmanshahi706@gmail.com")
+    reports = client.get("/api/admin/stranger-reports", headers=h).json()["reports"]
+    assert reports and reports[0]["frame"].startswith("data:image/jpeg")
+    rid = reports[0]["id"]
+    assert client.post("/api/admin/stranger-unban", headers=h,
+                       json={"report_id": rid}).json()["unbanned"] is True
+    assert join_raw({"anon_id": "sos-b"}).json()["camera_unlocked"] is True

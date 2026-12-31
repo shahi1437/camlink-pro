@@ -34,6 +34,7 @@
   "tests/test_app.py::test_v310_stranger_page_age_and_stats",
   "tests/test_app.py::test_v310_stranger_report_block_no_rematch",
   "tests/test_app.py::test_v310_stranger_video_both_consent_gate",
+  "tests/test_app.py::test_v320_mood_and_district_matching",
   "tests/test_app.py::test_websocket_chat_and_recording_indicator_and_guest_joined",
   "tests/test_app.py::test_websocket_rejects_bad_token",
   "tests/test_app.py::test_websocket_signaling_and_stop"

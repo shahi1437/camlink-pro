@@ -103,7 +103,30 @@ class StrangerReport(Base):
     reporter_ip_hash = Column(String(128), default="")
     partner_ip_hash = Column(String(128), default="")
     messages_json = Column(Text, default="[]")
+    frame_data = Column(Text, default="")  # one frame, ONLY on report tap
+    partner_anon_hash = Column(String(128), default="")
+    status = Column(String(20), default="pending")  # pending|confirmed|dismissed
+    session_code = Column(String(12), default="")
+    district = Column(String(30), default="")
     created_at = Column(DateTime(timezone=True), default=now)
+
+
+class StrangerBan(Base):
+    """Confirmed-report ban: hashed IP + hashed device id only."""
+    __tablename__ = "stranger_bans"
+    id = Column(Integer, primary_key=True)
+    ip_hash = Column(String(128), default="", index=True)
+    anon_hash = Column(String(128), default="", index=True)
+    kind = Column(String(10), default="full")  # video|full
+    expires_at = Column(DateTime(timezone=True), nullable=True)  # None=permanent
+    created_at = Column(DateTime(timezone=True), default=now)
+
+
+class StrangerTrust(Base):
+    """Per-device trust: completed chats before camera unlocks."""
+    __tablename__ = "stranger_trust"
+    anon_hash = Column(String(128), primary_key=True)
+    chats_completed = Column(Integer, default=0)
 
 class AuditLog(Base):
     __tablename__ = "audit_logs"

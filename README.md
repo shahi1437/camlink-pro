@@ -1,8 +1,34 @@
-# CamLink Pro v3.1.0
+# CamLink Pro v3.2.0
 
 Consent-first invite-link sharing: owner একটা link/QR পাঠায়, guest (Android Chrome / iPhone Safari)
 নিজে দেখে Allow করলেই শুধু camera, microphone, location, screen, বেছে দেওয়া file/contact share হয়।
 Guest যেকোনো সময় বড় লাল বাটনে সব বন্ধ করতে পারে। গোপনে কিছুই চালু হয় না।
+
+## v3.2.0 — ONE product: stranger chat is home
+- **Home (`/`) = stranger chat**, owner invite dashboard ছোট link-এ (`/owner`),
+  `/stranger` alias। Premium landing: animated gradient orbs, glass card,
+  বড় typography, live online pulse।
+- **Mood match** (আড্ডা/মন খারাপ/study break/গান/হাসি/রাত জাগা) +
+  **জেলা mode**: ৬৪ জেলা, same-district আগে match; **শুধু আমার জেলা** strict
+  queue-তে GPS বাধ্যতামূলক — দুই reading (৩ সেকেন্ড ব্যবধান), accuracy <500m,
+  timezone Asia/Dhaka, IP-country, VPN hint মিলিয়ে score ≥70 লাগবে;
+  coordinate যাচাইয়ের পর ফেলে দেওয়া হয়, শুধু জেলা+verified থাকে;
+  ১০ মিনিটে re-verify। Admin `ALLOWED_DISTRICTS` env দিয়ে জেলা সীমিত করতে পারে।
+  সৎ কথা: web-এ fake GPS ১০০% আটকানো যায় না (~৯০% block)।
+- **Blur Reveal**: camera দুইজনেই ✓ দিলে video ঘোলা silhouette থেকে শুরু,
+  chat/সময়ে আস্তে পরিষ্কার; 🫥 re-blur, ⏹ stop, ছোট ● LIVE, session-code
+  watermark। নতুন user প্রথম ৩ আড্ডা text-only, trust না বাড়লে blur পুরো খোলে না।
+- **৬০ সেকেন্ডের আড্ডা**: দুইজনেই ‘আরো থাকো’ চাপলে বাড়ে। Voice note
+  (hold-to-talk, waveform), same-song vibe visualizer, doodle together,
+  এক কাপ চা gift, chemistry meter, reconnect ৪-সংখ্যার code, rainy adda
+  (animated rain + generated sound), Truth-or-Dare বাংলা card, এক লাইন গল্প,
+  জেলা guess, silent mode (২ মিনিট শুধু emoji/doodle), icebreaker, reactions,
+  rock-paper-scissors — সব + menu-তে।
+- **Safety**: বড় 🆘 Report এক চাপে frame+মেসেজ+জেলা+session code admin
+  queue-তে (শুধু Report চাপলেই capture), auto-end+block; ১ report=২৪ঘণ্টা
+  video ban, ২=৭ দিন, ৩=permanent device+IP ban; harassment filter+strike
+  (৩ strike=২৪ঘণ্টা ban); নম্বর/email/link কখনো যায় না; admin queue-তে
+  ছবিসহ Ban/Unban/Dismiss এক ক্লিকে।
 
 ## v3.1.0 — Stranger mode + premium clean design
 - **Stranger chat** (`/stranger`, home page থেকেও): Two Strangers BD-র মতো

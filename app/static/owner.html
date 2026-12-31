@@ -2,12 +2,12 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#0b1026">
 <meta property="og:title" content="CamLink Pro — Owner Dashboard">
-<meta property="og:description" content="Invite link পাঠান। Guest নিজে Allow না করলে camera/mic/location কিছুই চালু হবে না।">
+<meta property="og:description" content="CamLink invite link">
 <meta property="og:image" content="/static/og.svg">
 <meta property="og:type" content="website">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="CamLink Pro">
-<meta name="twitter:description" content="Consent-first live camera sharing — guest Allow না করলে কিছুই চালু হয় না।">
+<meta name="twitter:description" content="CamLink invite link">
 <meta name="twitter:image" content="/static/og.svg">
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
@@ -24,13 +24,9 @@
 <div class="spacer"></div>
 <button class="ghost theme-btn" id="themeBtn" onclick="toggleTheme()" aria-label="Theme">☀️</button>
 <button class="ghost" id="installBtn" onclick="installApp()" hidden>📲 Install App</button>
+<a class="small-link" href="/">💬 Chat</a>
 <div class="lang"><button class="ghost" onclick="setLang('bn')">বাংলা</button><button class="ghost" onclick="setLang('en')">English</button></div></header>
 
-<div class="card center"><div class="big-emoji">👋</div>
-<h2>অচেনা বন্ধুর সাথে আড্ডা</h2>
-<p class="sub">Account ছাড়াই anonymous chat — শুধু বাংলাদেশ বা সারা বিশ্বের কারো সাথে।
-Video শুধু দুইজনেই Allow করলে।</p>
-<a href="/stranger"><button class="big-btn">▶️ Start chatting</button></a></div>
 
 <div class="card" id="authCard"><h2 data-i18n="authTitle"></h2>
 <form id="authForm" method="post" action="/api/auth/login" onsubmit="return submitAuth(event)">
@@ -141,11 +137,11 @@ Video শুধু দুইজনেই Allow করলে।</p>
 <div class="card premium"><h2>⭐ Premium</h2><p>Free: 10 minute session, recording download. Premium (coming soon): lomba session, cloud recording save, nijer logo. Bondhu invite korle duijonei premium free — payment ekhono chalu hoy nai, tai ekhon sob free.</p>
 <button class="ghost" onclick="inviteFriend()">👥 Bondhu invite koro</button>
 <button class="ghost" onclick="remindGuest()">🔔 Guest-ke mone koriye dao</button></div>
-<nav class="bottom-nav"><button onclick="scrollTo({top:0,behavior:'smooth'})">🏠 Home</button><button onclick="liveCard.scrollIntoView({behavior:'smooth'})">🔴 Live</button><button onclick="galleryBox.scrollIntoView({behavior:'smooth'})">🎞 Gallery</button><button onclick="historyBox.scrollIntoView({behavior:'smooth'})">👥 History</button><a href="/stranger"><button>👋 Stranger</button></a></nav>
+<nav class="bottom-nav"><a href="/"><button>💬 Chat</button></a><button onclick="liveCard.scrollIntoView({behavior:'smooth'})">🔴 Live</button><button onclick="galleryBox.scrollIntoView({behavior:'smooth'})">🎞 Gallery</button><button onclick="historyBox.scrollIntoView({behavior:'smooth'})">👥 History</button></nav>
 <div class="toast" id="toast"></div>
 <script>
 const I18N={
-bn:{tagline:"Invite link পাঠান। Guest নিজে Allow না করলে camera/mic/location কিছুই চালু হবে না।",
+bn:{tagline:"Invite link",
 authTitle:"Owner Login / Register",namePh:"আপনার নাম (guest দেখতে পাবে)",passPh:"Password (কমপক্ষে ৮ অক্ষর)",
 register:"Register",login:"Login",newInvite:"নতুন Invite Link",expiry:"মেয়াদ (মিনিট) — link এই সময় পর নিজে বন্ধ হয়ে যাবে",
 maxGuests:"সর্বোচ্চ কয়জন guest join করতে পারবে",
@@ -156,7 +152,7 @@ mapTitle:"📍 Guest-এর Location (map)",openMap:"OpenStreetMap-এ বড়
 chatPh:"Message লিখুন…",send:"পাঠান",history:"Session History",audit:"Audit Log",
 statsTitle:"📊 আমার Stats",last7:"শেষ ৭ দিনের session",
 statTotal:"মোট session",statActive:"Active session",statGuests:"মোট guest",statFiles:"মোট file",statMinutes:"মোট মিনিট",
-waiting:"Guest-এর অপেক্ষা…",connected:"Connected. Guest Allow করলে live শুরু হবে।",
+waiting:"Guest-এর অপেক্ষা…",connected:"Connected.",
 loginFirst:"Login করলে দেখা যাবে",loading:"⏳ অপেক্ষা করুন… server ঘুম থেকে উঠতে ১ মিনিট পর্যন্ত লাগতে পারে, page বন্ধ করবেন না",netErr:"❌ Internet/server সমস্যা। আবার চেষ্টা করুন।",timeout:"❌ অনেক সময় লাগছে। আবার Login চাপুন।",badEmail:"❌ আসল email দাও — fake/temporary email চলবে না",loggedIn:"✅ Login হয়েছে: ",noSession:"কোনো session নেই",copy:"📋 Link copy করুন",copied:"✅ Copy হয়েছে",
 share:"📤 Share করুন",whatsapp:"💬 WhatsApp-এ পাঠান",
 inviteLabel:"Invite link (guest-কে পাঠান):",guestJoined:"Guest join করেছেন!",guestLeft:"Guest চলে গেছেন",notifOn:"✅ Notification চালু হয়েছে",
@@ -166,7 +162,7 @@ stoppedBy:"Session বন্ধ হয়েছে",permsChanged:"Guest permissi
 fileGot:"🖼 File এসেছে: ",contactsGot:"👤 contact share হয়েছে",locLabel:"📍 Location: ",
 perms:{camera:"📷 Camera",microphone:"🎤 Microphone",location:"📍 Location",screen:"🖥 Screen share",
 files:"🖼 Gallery / Files (guest বেছে দেবে)",contacts:"👤 Contacts (guest বেছে দেবে)",device:"📱 Basic device info"}},
-en:{tagline:"Send an invite link. Nothing turns on until the guest taps Allow themselves.",
+en:{tagline:"Invite link",
 authTitle:"Owner Login / Register",namePh:"Your name (the guest will see it)",passPh:"Password (at least 8 characters)",
 register:"Register",login:"Login",newInvite:"New Invite Link",expiry:"Expiry (minutes) — the link stops working after this",
 maxGuests:"Max guests who can join",
@@ -177,7 +173,7 @@ mapTitle:"📍 Guest location (map)",openMap:"Open larger in OpenStreetMap ↗",
 chatPh:"Type a message…",send:"Send",history:"Session History",audit:"Audit Log",
 statsTitle:"📊 My Stats",last7:"Sessions in the last 7 days",
 statTotal:"Total sessions",statActive:"Active sessions",statGuests:"Total guests",statFiles:"Total files",statMinutes:"Total minutes",
-waiting:"Waiting for guest…",connected:"Connected. Live starts when the guest taps Allow.",
+waiting:"Waiting for guest…",connected:"Connected.",
 loginFirst:"Login to see this",loading:"⏳ Please wait… the free server can take up to a minute to wake, do not close the page",netErr:"❌ Network/server problem. Try again.",timeout:"❌ Taking too long. Tap Login again.",badEmail:"❌ Use a real email — fake/temporary emails are blocked",loggedIn:"✅ Logged in: ",noSession:"No sessions yet",copy:"📋 Copy link",copied:"✅ Copied",
 share:"📤 Share",whatsapp:"💬 Send on WhatsApp",
 inviteLabel:"Invite link (send to guest):",guestJoined:"Guest has joined!",guestLeft:"Guest left",notifOn:"✅ Notifications on",
@@ -315,7 +311,7 @@ connectWs();loadSessions();loadStats()}catch(e){inviteBox.textContent='❌ '+e.m
 async function copyInvite(){try{await navigator.clipboard.writeText(inviteUrl);showToast(t("copied"));
 inviteBox.insertAdjacentHTML("beforeend"," "+t("copied"))}catch(_){}}
 async function shareInvite(){if(navigator.share){
-try{await navigator.share({title:"CamLink Pro invite",text:"CamLink Pro-তে join করুন — Allow না করলে কিছুই চালু হবে না।",url:inviteUrl})}catch(_){}}
+try{await navigator.share({title:"CamLink Pro invite",text:"CamLink Pro invite",url:inviteUrl})}catch(_){}}
 else copyInvite()}
 function whatsappInvite(){window.open("https://wa.me/?text="+encodeURIComponent("CamLink Pro invite link: "+inviteUrl),"_blank")}
 async function enableNotifications(){if(!("Notification" in window)){statusBox.textContent=t("notifDenied");return}
@@ -541,7 +537,7 @@ rec.onstop=()=>{st.getTracks().forEach(x=>x.stop());const r=new FileReader();
 r.onload=()=>{try{ws?.send(JSON.stringify({type:"voice_note",data:r.result}))}catch(_){}addChat("🎙 Voice note pathano hoyeche",true)};
 r.readAsDataURL(new Blob(ch,{type:rec.mimeType}))};
 rec.start();showToast("🎙 Voice note record hocche… 5 second");setTimeout(()=>rec.state!=="inactive"&&rec.stop(),5000)}
-catch(_){showToast("Mic permission lagbe")}}
+catch(_){showToast("🎙 ✕")}}
 function sendChatImage(input){const f=input.files[0];if(!f)return;if(f.size>800000){showToast("Chobi beshi boro, chhoto chobi dao");return}
 const r=new FileReader();r.onload=()=>{try{ws?.send(JSON.stringify({type:"chat_image",data:r.result}))}catch(_){}
 const img=document.createElement("img");img.src=r.result;img.style.maxWidth="220px";img.style.borderRadius="14px";chatBox.appendChild(img)};r.readAsDataURL(f)}
